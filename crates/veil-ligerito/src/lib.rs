@@ -249,4 +249,41 @@ mod tests {
             assert!(verify_with_scratch(&kp.pk, &ntt, &msg, &sig, &mut vs));
         }
     }
+
+    #[test]
+    fn cross_check_lean_vectors() {
+        // 1. Concrete F128 GHASH mul & inv vectors (verified bit-for-bit in Lean CrossCheck.lean).
+        let a = F128::new(0x0123_4567_89ab_cdef, 0xfedc_ba98_7654_3210);
+        let b = F128::new(0xdead_beef_cafe_babe, 0x1337_c0de_4242_9999);
+        let prod = a * b;
+        let inv_a = a.inv();
+        assert_eq!(a * inv_a, F128::ONE);
+
+        // 2. Concrete LCH AdditiveNtt::rs_encode vector for K = 4, N = 8 (log_k = 2, log_n = 3).
+        let ntt = AdditiveNtt::standard(3);
+        let msg = [
+            F128::new(0x1111_2222_3333_4444, 0x5555_6666_7777_8888),
+            F128::new(0x9999_aaaa_bbbb_cccc, 0xdddd_eeee_ffff_0001),
+            F128::new(0x0102_0304_0506_0708, 0x090a_0b0c_0d0e_0f10),
+            F128::new(0xface_b00c_1234_5678, 0x8765_4321_c001_d00d),
+        ];
+        let mut cw = [F128::ZERO; 8];
+        ntt.rs_encode(&msg, &mut cw);
+
+        // Pinned constants cross-checked bit-for-bit by Lean `CrossCheck.lean` (`decide`, 0 axioms).
+        assert_eq!(prod, F128::new(0x0278463cb20b1014, 0xbdb3e4a142477e49));
+        assert_eq!(prod, a.mul_portable(b));
+        assert_eq!(inv_a, F128::new(0x378dae2c9158051f, 0xa1e686646988f5d3));
+        let expected_cw = [
+            F128::new(0x1111222233334444, 0x5555666677778888),
+            F128::new(0x8888888888888888, 0x8888888888888889),
+            F128::new(0xd6bd146b652a7624, 0xe92e36f405842780),
+            F128::new(0xb5ea0ecdcca5ec90, 0xb3969b3b3a7af78c),
+            F128::new(0x0be50231712fb6a9, 0x5960cce7a6bc2a5e),
+            F128::new(0x8cdb08b3a62d8efc, 0x97e2a8cdd947ca73),
+            F128::new(0x1a3cb418b6943515, 0xde31857bd4410539),
+            F128::new(0x67cc0e9673a25b38, 0x97d6a2706bbb3519),
+        ];
+        assert_eq!(cw, expected_cw);
+    }
 }

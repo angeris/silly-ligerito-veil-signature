@@ -1,5 +1,7 @@
 # VEIL-Ligerito: Bare-Metal Zero-Knowledge Prefix-Reveal Signatures
 
+**[Live Browser Demo (Embedded WASM)](https://angeris.github.io/silly-ligerito-veil-signature/)** — runs completely client-side in a single 138 KiB HTML file with zero external dependencies (also downloadable directly as [`veil-ligerito.html`](veil-ligerito.html)).
+
 A zero-dependency, `#![no_std]`-compatible Rust implementation, self-contained single-file HTML/WASM workbench, and machine-checked **Lean 4** formal proof of a **VEIL-ZK Ligerito prefix-reveal signature scheme** built directly on bare-metal primitives from [Succinct Labs' Flock](https://github.com/succinctlabs/flock) and zero-knowledge techniques from **VEIL** (*Dalal, Hemo, Rabinovich, Rothblum*, [ePrint 2026/683](https://eprint.iacr.org/2026/683)).
 
 ## Cryptographic Construction
@@ -28,32 +30,40 @@ Measured on Apple Silicon (`aarch64`, `PMULL` + 8-way NEON BLAKE3) and single-th
 | **`Slim128`** | Johnson-OOD (2 OOD) | **~15.7 KiB** | 0.05 ms | 0.26 ms | **0.06 ms** (0 B) | 7.9 ms | **0.54 ms** | 1 |
 | **`Multi4Udr128`** | Unconditional UDR | ~58.5 KiB | 0.45 ms | 0.68 ms | **0.26 ms** (0 B) | 9.3 ms | 4.7 ms | **4** |
 
+## Lean 4 Formal Verification
+
+Zero-dependency **Lean 4.36.0** proof suite under `lean/` (`lake build` succeeds across all 26 jobs with **0 `sorry`s** and only standard Lean axioms `[propext, Classical.choice, Quot.sound]`):
+
+### Protocol-Level Security Proofs
+- `lean/VeilLigerito/Field.lean` — Characteristic-2 finite field & `packZkCoeffs` prefix-cancellation lemmas.
+- `lean/VeilLigerito/ZkCode.lean` — Linear codes, Hamming distance, strict-UDR unique decoding, VEIL `ZkCodeEquiv`, and 3-row affine `AffineZkPG3`.
+- `lean/VeilLigerito/Protocol.lean` — 1-to-1 protocol specification matching `crates/veil-ligerito/src/protocol.rs`.
+- `lean/VeilLigerito/Completeness.lean` — **Theorem 1 (`completeness`)**: honest execution always passes verification.
+- `lean/VeilLigerito/Soundness.lean` — **Theorem 2 (`veil_prefix_soundness`)**: for any ROM-committed triple that is either $`\delta`$-far from $`C^3`$ or bound to mismatching prefixes, $`\Pr[V \text{ accepts}] \le \varepsilon_{\mathrm{PG}} + (1 - \delta/N)^q`$.
+- `lean/VeilLigerito/ZeroKnowledge.lean` — **Theorems 3A & 3B (`perfect_zk_single_use`, `perfect_zk_multi_use`)**: explicit witness-independent VEIL simulator and exact bijection on the uniform randomness space for both single-use ($`q \le k`$) and $`T`$-use ($`T \cdot q \le k`$, e.g. `Multi4Udr128`).
+- `lean/VeilLigerito/Parameters.lean` — **Theorem 4 (`udr128_verified`, `fastUdr128_verified`, `multi4Udr128_verified`, `slim128_verified`)**: exact arbitrary-precision `decide` verification of all 4 Rust parameter sets (0 axioms).
+
+### Concrete Verifier Implementation Proofs & Rust Bit-Identity
+- `lean/VeilLigerito/MerkleVerify.lean` — **`verifyMulti_sound`**: proves that the concrete deduplicated bottom-up Merkle multi-proof verifier (`merkle::verify_multi`) binds every opened `(idx, leafHash)` to the committed binary tree under collision resistance of `hashParent`.
+- `lean/VeilLigerito/ConcreteFieldNtt.lean` — **`rsEncodeLinearCode`** (`nttLayer_add`, `nttLayer_smul`): proves strict $`\mathbb{F}`$-linearity of the concrete replicate-fill + LCH Additive NTT butterfly algorithm (`ntt::AdditiveNtt::rs_encode`), plus executable `BitVec 128` GHASH `GF(2^128)` arithmetic.
+- `lean/VeilLigerito/VerifierImpl.lean` — **`verifyImpl_refines_protocol`** & **`verifyImpl_implies_indexAccepts`**: proves that the concrete executable verifier (prefix-zero packing + codeword encode + algebraic reconstruction of $`\mathfrak{c}_{\mathrm{rev}}, \mathfrak{c}_{\mathrm{mask}}`$ + dual deduplicated `verifyMulti` against `pkRoot` and `sigRoot`) refines `Protocol.verifierAccepts` and directly inherits `Soundness.veil_prefix_soundness` under BLAKE3 collision resistance.
+- `lean/VeilLigerito/CrossCheck.lean` — **`rust_lean_gf128_mul_bit_identical`**, **`rust_lean_gf128_inv_certified`**, **`rust_lean_lch_ntt_bit_identical`**: kernel `decide` proofs that Lean's executable `GF(2^128)` GHASH multiplier and LCH Additive NTT encoder match the compiled Rust binary (`crates/veil-ligerito/src/lib.rs :: cross_check_lean_vectors`) bit-for-bit.
+
+*Scope note*: The Lean proofs verify the protocol, parameters, concrete deduplicated Merkle multi-proof verifier, concrete LCH NTT linearity, concrete `verifyImpl` refinement, and bit-for-bit Rust test vectors, conditional on BLAKE3 collision resistance (ROM), RS proximity gaps (`AffineZkPG3`), and MDS `ZkCodeEquiv`. They do not perform automated Rust-MIR extraction (e.g. Aeneas) on the wire parser, Fiat-Shamir sponge, or SIMD intrinsics.
+
 ## Repository Layout
 
-- `crates/veil-ligerito/` — Bare-metal `#![no_std]` + `alloc` Rust crate (zero external dependencies):
-  - `src/field.rs` — `GF(2^128)` (ARM64 `PMULL`, x86-64 `PCLMULQDQ`, 4-bit windowed portable/WASM)
-  - `src/ntt.rs` — LCH Additive NTT with replicate-fill fast RS encoding and zero-inversion OOD evaluation
-  - `src/blake3.rs` — Single-compression BLAKE3 + 8-way ARM64 NEON SIMD kernel (Merkle + PoW)
-  - `src/merkle.rs` — Domain-separated flat BLAKE3 Merkle trees + deduplicated multi-proofs
-  - `src/transcript.rs` — BLAKE3 Fiat-Shamir challenger + 8-way NEON PoW grinding
-  - `src/protocol.rs` — VEIL-ZK Ligerito prefix-reveal KeyGen, Sign, Verify, and wire codec
-  - `src/bin/bench.rs` — Single-core timing, allocation, and proof-size breakdown benchmark
+- `crates/veil-ligerito/` — Bare-metal `#![no_std]` + `alloc` Rust crate (zero external dependencies)
 - `crates/veil-ligerito-wasm/` — Minimal zero-dependency `cdylib` WASM exports
-- `veil-ligerito.html` — Single self-contained 138 KiB HTML file with embedded WASM (open directly in any desktop or mobile browser, offline!)
+- `veil-ligerito.html` & `docs/index.html` — Single self-contained 138 KiB HTML/WASM app (served via GitHub Pages)
 - `web/build_html.py` & `web/template.html` — Reproducible single-HTML builder
-- `lean/` — Zero-dependency **Lean 4** formal verification (`lake build`, 0 `sorry`s, standard axioms only):
-  - `VeilLigerito/Field.lean` — Characteristic-2 finite field & `packZkCoeffs` prefix-cancellation lemmas
-  - `VeilLigerito/ZkCode.lean` — Linear codes, Hamming distance, UDR unique decoding, VEIL `ZkCodeEquiv`, `AffineZkPG3`
-  - `VeilLigerito/Protocol.lean` — Exact 1-to-1 protocol specification matching `protocol.rs`
-  - `VeilLigerito/Completeness.lean` — Theorem 1: Perfect Completeness
-  - `VeilLigerito/Soundness.lean` — Theorem 2: VEIL Binding & Prefix-Equality Soundness in the ROM
-  - `VeilLigerito/ZeroKnowledge.lean` — Theorem 3A & 3B: Exact VEIL Perfect ZK Bijection (1-use and $`T`$-use!)
-  - `VeilLigerito/Parameters.lean` — Theorem 4: Exact arbitrary-precision 128-bit verification of all 4 Rust profiles
+- `lean/` — Zero-dependency Lean 4 formal verification suite
+- `TRANSCRIPT.md` — Sanitized full session transcript
 
 ## Quick Start
 
 ```bash
-# Run Rust unit tests & single-core benchmark
+# Run Rust unit tests (including pinned Rust <-> Lean cross-check vectors) & benchmark
 RUSTFLAGS="-C target-cpu=native" cargo test --release -p veil-ligerito
 RUSTFLAGS="-C target-cpu=native" cargo run --release -p veil-ligerito --bin bench
 
