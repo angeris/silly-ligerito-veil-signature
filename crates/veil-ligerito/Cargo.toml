@@ -1,0 +1,15 @@
+[package]
+name = "veil-ligerito"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Bare-metal VEIL-ZK Ligerito prefix-reveal signature scheme over GF(2^128) and BLAKE3"
+
+[features]
+default = ["std"]
+std = []
+
+[[bin]]
+name = "bench"
+path = "src/bin/bench.rs"
+required-features = ["std"]
