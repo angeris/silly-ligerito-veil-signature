@@ -3,333 +3,455 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>VEIL-Ligerito — Stateless Unconditionally-ZK BLAKE3-Preimage Signatures (WASM)</title>
+<title>veil-ligerito // blake3 zk signatures</title>
 <style>
+  /* Soft Ayu Light palette — calm warm paper, readable charcoal ink, crisp syntax accents */
   :root {
-    --bg: #0b0e14;
-    --surface: #131823;
-    --surface2: #1a2130;
-    --border: #263147;
-    --text: #e6edf7;
-    --muted: #8b9bb8;
-    --accent: #5eead4;
-    --accent2: #60a5fa;
-    --warn: #fbbf24;
-    --ok: #34d399;
-    --bad: #f87171;
-    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --bg: #FAFAFA;
+    --surface: #FFFFFF;
+    --surface-soft: #F3F4F6;
+    --border: #E5E7EB;
+    --border-strong: #D0D5DD;
+    --ink: #333940;
+    --ink-strong: #1C2026;
+    --muted: #6E7680;
+    --faint: #9AA2AC;
+
+    --orange: #FA8D3E;
+    --orange-deep: #E0701E;
+    --orange-tint: rgba(250, 141, 62, 0.11);
+    --green: #7CA600;
+    --green-tint: rgba(134, 179, 0, 0.11);
+    --blue: #2B8CD6;
+    --teal: #2F9E79;
+    --red: #D9534F;
+    --red-tint: rgba(240, 113, 113, 0.11);
+
+    --mono: "JetBrains Mono", "SF Mono", "Fira Code", ui-monospace, Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
   }
+
   * { box-sizing: border-box; }
-  body {
+
+  html, body {
     margin: 0;
+    padding: 0;
     background: var(--bg);
-    color: var(--text);
-    font-family: var(--sans);
-    line-height: 1.5;
+    color: var(--ink);
+    font-family: var(--mono);
+    font-weight: 500;
+    font-size: 15px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
   }
-  .wrap {
-    max-width: 1080px;
+
+  .page {
+    max-width: 820px;
     margin: 0 auto;
-    padding: 24px 18px 64px;
+    padding: 40px 24px 72px;
   }
+
+  /* Header */
   header {
     display: flex;
-    flex-wrap: wrap;
     justify-content: space-between;
-    align-items: flex-end;
-    gap: 12px;
-    border-bottom: 1px solid var(--border);
-    padding-bottom: 16px;
-    margin-bottom: 22px;
+    align-items: flex-start;
+    gap: 16px;
+    flex-wrap: wrap;
+    padding-bottom: 24px;
+    border-bottom: 1px dashed var(--border-strong);
   }
+
   h1 {
     margin: 0;
-    font-size: 1.55rem;
+    font-family: var(--mono);
+    font-size: 1.65rem;
+    font-weight: 600;
+    color: var(--ink-strong);
     letter-spacing: -0.02em;
   }
-  h1 span { color: var(--accent); }
-  .subtitle {
-    margin: 4px 0 0;
+  .prompt { color: var(--orange); margin-right: 6px; }
+
+  .sub {
+    margin: 8px 0 0;
+    font-size: 14px;
+    font-weight: 500;
     color: var(--muted);
-    font-size: 0.92rem;
   }
-  .pill {
+
+  .header-meta {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 4px;
+  }
+
+  .wasm-tag {
+    font-family: var(--mono);
+    font-size: 13px;
+    color: var(--muted);
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    padding: 4px 10px;
-    border-radius: 999px;
-    font-size: 0.78rem;
-    font-family: var(--mono);
-    background: var(--surface2);
-    border: 1px solid var(--border);
-    color: var(--accent);
+    gap: 7px;
   }
-  .grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-    gap: 16px;
-    margin-bottom: 16px;
+  .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--green);
   }
-  .card {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    padding: 18px;
+  .dot.loading { background: var(--orange); }
+  .dot.err { background: var(--red); }
+
+  /* Sections — open, calm, hairline-separated (no nested boxes) */
+  section {
+    padding: 28px 0;
+    border-bottom: 1px dashed var(--border);
   }
-  .card h2 {
-    margin: 0 0 10px;
-    font-size: 1.02rem;
+  section:last-of-type { border-bottom: none; }
+
+  .sec-head {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 12px;
+    margin-bottom: 14px;
+    flex-wrap: wrap;
   }
-  .step-tag {
+  .sec-title {
+    margin: 0;
     font-family: var(--mono);
-    font-size: 0.75rem;
-    color: var(--accent2);
-    background: rgba(96, 165, 250, 0.12);
-    padding: 2px 8px;
-    border-radius: 6px;
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--ink-strong);
+    letter-spacing: 0.01em;
   }
-  label {
-    display: block;
-    font-size: 0.82rem;
-    color: var(--muted);
-    margin: 10px 0 4px;
-  }
-  select, input[type="text"], textarea {
-    width: 100%;
-    background: var(--surface2);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    color: var(--text);
-    padding: 9px 11px;
-    font-family: var(--mono);
-    font-size: 0.84rem;
-    outline: none;
-  }
-  select:focus, input:focus, textarea:focus {
-    border-color: var(--accent);
-  }
-  textarea { resize: vertical; min-height: 68px; }
+  .sec-title span { color: var(--orange-deep); margin-right: 6px; }
+
   .row {
     display: flex;
+    gap: 10px;
+    align-items: center;
     flex-wrap: wrap;
-    gap: 8px;
-    margin-top: 12px;
   }
+
+  .field-row {
+    display: flex;
+    gap: 10px;
+    align-items: stretch;
+  }
+  .field-row input,
+  .field-row textarea { flex: 1; }
+
+  select, input[type="text"], textarea {
+    width: 100%;
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+    color: var(--ink-strong);
+    padding: 10px 13px;
+    font-family: var(--mono);
+    font-weight: 500;
+    font-size: 14px;
+    line-height: 1.55;
+    outline: none;
+    transition: border-color 0.14s ease, box-shadow 0.14s ease;
+  }
+  select {
+    width: auto;
+    padding: 7px 11px;
+    font-size: 13px;
+    background: var(--surface);
+  }
+  select:focus, input[type="text"]:focus, textarea:focus {
+    border-color: var(--orange);
+    box-shadow: 0 0 0 3px var(--orange-tint);
+  }
+  textarea {
+    resize: vertical;
+    min-height: 76px;
+  }
+
   button {
-    cursor: pointer;
-    border: 1px solid var(--border);
-    background: var(--surface2);
-    color: var(--text);
-    padding: 9px 14px;
-    border-radius: 8px;
-    font-weight: 600;
-    font-size: 0.85rem;
-    transition: background 0.12s, border-color 0.12s, transform 0.06s;
-  }
-  button:hover { border-color: var(--accent); background: #202a3d; }
-  button:active { transform: translateY(1px); }
-  button.primary {
-    background: linear-gradient(135deg, #0d9488, #2563eb);
-    border-color: transparent;
-    color: #fff;
-  }
-  button.primary:hover { filter: brightness(1.08); }
-  button.danger {
-    border-color: rgba(248, 113, 113, 0.45);
-    color: var(--bad);
-    font-size: 0.78rem;
-    padding: 6px 10px;
-  }
-  button.danger:hover { background: rgba(248, 113, 113, 0.12); border-color: var(--bad); }
-  .mono-box {
-    background: #090c12;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 9px 11px;
+    appearance: none;
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--ink-strong);
     font-family: var(--mono);
-    font-size: 0.77rem;
-    word-break: break-all;
-    color: #c8d6ee;
-    margin-top: 6px;
+    font-size: 13.5px;
+    font-weight: 600;
+    padding: 9px 16px;
+    border-radius: 8px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.12s ease, border-color 0.12s ease, transform 0.06s ease;
   }
-  .stats {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
-    gap: 8px;
+  button:hover { background: var(--surface-soft); border-color: #B8C0CC; }
+  button:active { transform: translateY(1px); }
+
+  button.primary {
+    background: var(--orange);
+    border-color: var(--orange-deep);
+    color: #FFFFFF;
+  }
+  button.primary:hover { background: var(--orange-deep); }
+
+  button.subtle {
+    font-size: 13px;
+    padding: 6px 11px;
+    color: var(--ink);
+    background: transparent;
+    border-color: var(--border);
+  }
+  button.subtle:hover { background: var(--surface-soft); border-color: var(--border-strong); }
+
+  button.fault {
+    font-size: 13px;
+    padding: 6px 11px;
+    color: var(--red);
+    background: transparent;
+    border-color: rgba(217, 83, 79, 0.35);
+  }
+  button.fault:hover,
+  button.fault.active {
+    background: var(--red-tint);
+    border-color: var(--red);
+  }
+
+  /* Key readout */
+  .key-line {
+    margin-top: 14px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 11px 14px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--teal);
+    border-radius: 8px;
+    font-family: var(--mono);
+    font-weight: 500;
+    font-size: 13.5px;
+  }
+  .key-tag {
+    color: var(--teal);
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+  .key-val {
+    color: var(--ink-strong);
+    word-break: break-all;
+    flex: 1;
+  }
+
+  details {
     margin-top: 12px;
   }
-  .stat {
-    background: var(--surface2);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 8px 10px;
+  summary {
+    font-family: var(--mono);
+    font-size: 13px;
+    color: var(--muted);
+    cursor: pointer;
+    user-select: none;
   }
-  .stat .k { font-size: 0.72rem; color: var(--muted); }
-  .stat .v { font-family: var(--mono); font-size: 0.96rem; font-weight: 700; margin-top: 2px; }
-  .badge {
-    display: inline-block;
-    padding: 5px 12px;
+  summary:hover { color: var(--ink-strong); }
+
+  .secret-box {
+    margin-top: 8px;
+    padding: 10px 13px;
+    background: var(--surface-soft);
+    border: 1px solid var(--border);
     border-radius: 8px;
     font-family: var(--mono);
-    font-weight: 700;
-    font-size: 0.88rem;
-    margin-top: 10px;
+    font-size: 13px;
+    color: var(--ink);
+    word-break: break-all;
+    line-height: 1.55;
   }
-  .badge.ok { background: rgba(52, 211, 153, 0.16); color: var(--ok); border: 1px solid rgba(52, 211, 153, 0.4); }
-  .badge.bad { background: rgba(248, 113, 113, 0.16); color: var(--bad); border: 1px solid rgba(248, 113, 113, 0.4); }
-  .badge.warn { background: rgba(251, 191, 36, 0.16); color: var(--warn); border: 1px solid rgba(251, 191, 36, 0.4); }
-  .bar {
-    display: flex;
-    height: 14px;
-    border-radius: 7px;
-    overflow: hidden;
-    background: #090c12;
+
+  /* Status banner */
+  .verdict-bar {
+    margin-top: 16px;
+    padding: 13px 16px;
+    border-radius: 8px;
     border: 1px solid var(--border);
-    margin-top: 10px;
-  }
-  .bar div { height: 100%; }
-  .legend {
+    background: var(--surface);
+    font-family: var(--mono);
+    font-size: 14px;
     display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .verdict-bar.ok {
+    background: var(--green-tint);
+    border-color: rgba(124, 166, 0, 0.35);
+    color: var(--green);
+  }
+  .verdict-bar.bad {
+    background: var(--red-tint);
+    border-color: rgba(217, 83, 79, 0.35);
+    color: var(--red);
+  }
+  .verdict-main { font-weight: 700; }
+  .verdict-detail {
+    margin-top: 3px;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--ink);
+  }
+  .verdict-detail:empty { display: none; }
+  .verdict-stats { color: var(--ink); font-size: 13.5px; }
+
+  .actions-bar {
+    margin-top: 12px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .actions-label {
+    font-family: var(--mono);
+    font-size: 13px;
+    color: var(--muted);
+    margin-right: 2px;
+  }
+
+  /* Terminal output */
+  .terminal {
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: 10px;
+    padding: 14px 16px;
+    font-family: var(--mono);
+    font-size: 13.5px;
+    line-height: 1.7;
+    min-height: 170px;
+    max-height: 290px;
+    overflow-y: auto;
+    color: var(--ink);
+  }
+  .log-line { white-space: pre-wrap; word-break: break-word; }
+  .t-dim { color: var(--faint); }
+  .t-cmd { color: var(--blue); font-weight: 600; }
+  .t-num { color: var(--orange-deep); }
+  .t-ok { color: var(--green); font-weight: 700; }
+  .t-bad { color: var(--red); font-weight: 700; }
+
+  footer {
+    margin-top: 12px;
+    display: flex;
+    justify-content: space-between;
     flex-wrap: wrap;
     gap: 10px;
-    margin-top: 8px;
-    font-size: 0.74rem;
     font-family: var(--mono);
+    font-size: 13px;
     color: var(--muted);
   }
-  .legend span { display: inline-flex; align-items: center; gap: 5px; }
-  .dot { width: 9px; height: 9px; border-radius: 3px; display: inline-block; }
-  table {
-    width: 100%;
-    border-collapse: collapse;
-    font-family: var(--mono);
-    font-size: 0.8rem;
-    margin-top: 10px;
-  }
-  th, td {
-    text-align: right;
-    padding: 7px 8px;
-    border-bottom: 1px solid var(--border);
-  }
-  th:first-child, td:first-child { text-align: left; }
-  th { color: var(--muted); font-weight: 600; }
-  .note {
-    font-size: 0.8rem;
-    color: var(--muted);
-    margin-top: 8px;
+  footer a { color: var(--blue); text-decoration: none; }
+  footer a:hover { text-decoration: underline; }
+
+  @media (max-width: 640px) {
+    .page { padding: 24px 16px 56px; }
+    .field-row { flex-direction: column; }
+    h1 { font-size: 1.45rem; }
   }
 </style>
 </head>
 <body>
-<div class="wrap">
+<div class="page">
   <header>
     <div>
-      <h1><span>VEIL-Ligerito</span> Stateless BLAKE3-Preimage ZK Signatures</h1>
-      <p class="subtitle">14,592-constraint BLAKE3 R1CS + GF(2<sup>128</sup>) LCH Additive NTT + full VEIL unconditional ZK compiler (ePrint 2026/683) in embedded WebAssembly</p>
+      <h1><span class="prompt">$</span>veil-ligerito</h1>
+      <p class="sub">BLAKE3 preimage zero-knowledge signatures over GF(2<sup>128</sup>) · VEIL + LCH NTT</p>
     </div>
-    <div class="pill" id="wasmStatus">Loading WASM...</div>
+    <div class="header-meta">
+      <select id="profileSelect" aria-label="Parameter profile">
+        <option value="0" selected>secure-udr128</option>
+        <option value="1">compact-udr128</option>
+      </select>
+      <span class="wasm-tag"><span class="dot loading" id="wasmDot"></span><span id="wasmStatus">loading…</span></span>
+    </div>
   </header>
 
-  <div class="card" style="margin-bottom: 16px;">
-    <h2>Circuit &amp; Parameter Profile <span class="step-tag">128-bit Proven UDR &bull; &infin; Stateless Uses</span></h2>
-    <div style="display:grid; grid-template-columns: minmax(240px, 1fr) 2fr; gap: 14px; align-items: start;">
-      <div>
-        <label for="profileSelect">Select Profile</label>
-        <select id="profileSelect">
-          <option value="0" selected>SecureUdr128 — 16b Query PoW (~95.5 KiB, fastest)</option>
-          <option value="1">CompactUdr128 — 20b Query PoW (~92.9 KiB, compact)</option>
-        </select>
-        <p class="note">Both profiles prove the full 7-round, 56-G BLAKE3 compression circuit (<code>pk = BLAKE3(sk)</code>) under proven Unique-Decoding-Radius soundness (zero conjectures) with exact 0-leakage unconditional VEIL ZK.</p>
-      </div>
-      <div class="stats" id="paramStats" style="margin-top: 0;"></div>
+  <!-- 01 KeyGen -->
+  <section>
+    <div class="sec-head">
+      <h2 class="sec-title"><span>01</span>keygen</h2>
+      <span class="wasm-tag">pk = BLAKE3(sk) · 33 bytes</span>
     </div>
-  </div>
+    <div class="field-row">
+      <input id="secretInput" type="text" placeholder="passphrase, 128-char hex, or leave blank for random">
+      <button class="primary" id="btnKeygen">generate</button>
+    </div>
+    <div class="key-line">
+      <span class="key-tag">pk</span>
+      <span class="key-val" id="pkHex">—</span>
+      <button class="subtle" id="btnCopyPk">copy</button>
+    </div>
+    <details>
+      <summary>show 64-byte secret preimage (sk)</summary>
+      <div class="secret-box" id="secretHex">—</div>
+    </details>
+  </section>
 
-  <div class="grid">
-    <!-- KEYGEN -->
-    <div class="card">
-      <h2>1. KeyGen — Standard BLAKE3 Digest <span class="step-tag">pk = BLAKE3(sk)</span></h2>
-      <label for="secretInput">Secret Preimage sk (text or 128-char hex, 512-bit preimage)</label>
-      <input id="secretInput" type="text" placeholder="Leave blank for CSPRNG 64-byte secret or type any passphrase">
+  <!-- 02 Sign & Verify -->
+  <section>
+    <div class="sec-head">
+      <h2 class="sec-title"><span>02</span>sign &amp; verify</h2>
+      <span class="wasm-tag">14,592-row BLAKE3 R1CS · 128-bit UDR</span>
+    </div>
+    <textarea id="msgInput">authorize transfer #42 — blake3 preimage zk signature</textarea>
+    <div class="row" style="margin-top: 12px;">
+      <button class="primary" id="btnSign">sign &amp; verify</button>
+      <button id="btnCopySig">copy signature</button>
+    </div>
+
+    <div class="verdict-bar" id="verifyBox">
+      <div>
+        <div class="verdict-main" id="verifyVerdict">initializing…</div>
+        <div class="verdict-detail" id="verifyDetail"></div>
+      </div>
+      <span class="verdict-stats" id="verifyStats"></span>
+    </div>
+
+    <div class="actions-bar">
+      <span class="actions-label">tamper (1-bit flip):</span>
+      <button class="fault" id="btnTamperMsg" title="Modify the signed message before verifying">msg</button>
+      <button class="fault" id="btnTamperPk" title="Flip 1 bit of the 32-byte BLAKE3 public key digest">pk</button>
+      <button class="fault" id="btnTamperPiop" title="Flip 1 bit in the masked Zerocheck/Lincheck transcript v'">piop</button>
+      <button class="fault" id="btnTamperPhi" title="Flip 1 bit in the VEIL ZkHadamard product polynomial Φ">veil-&Phi;</button>
+      <button class="fault" id="btnTamperMerkle" title="Flip 1 bit in the last BLAKE3 Merkle authentication sibling">merkle</button>
+      <button class="subtle" id="btnRestore" title="Restore the honest message, public key, and signature">restore</button>
+    </div>
+
+    <details>
+      <summary>inspect proof bytes &amp; breakdown</summary>
+      <div class="secret-box" id="breakdownBox" style="margin-bottom: 8px;">—</div>
+      <textarea id="verifySig" style="min-height: 110px; font-size: 12.5px;" aria-label="Base64 signature"></textarea>
+      <div class="row" style="margin-top: 8px;">
+        <button class="subtle" id="btnVerifyManual">re-verify edited signature</button>
+      </div>
+    </details>
+  </section>
+
+  <!-- 03 Terminal & Benchmark -->
+  <section>
+    <div class="sec-head">
+      <h2 class="sec-title"><span>03</span>console</h2>
       <div class="row">
-        <button class="primary" id="btnKeygen">Generate KeyPair</button>
-        <button id="btnRandSecret">Random 512-bit Hex</button>
-      </div>
-      <label>Active 512-bit Secret Preimage sk (kept private!)</label>
-      <div class="mono-box" id="secretHex">—</div>
-      <label>33-byte Public Key (profile ‖ standard 32-byte BLAKE3(sk))</label>
-      <div class="mono-box" id="pkHex">—</div>
-      <div class="stats">
-        <div class="stat"><div class="k">KeyGen Time</div><div class="v" id="kgTime">—</div></div>
-        <div class="stat"><div class="k">Signatures Signed</div><div class="v" id="sigCount" style="color:var(--ok)">0 (&infin; ZK)</div></div>
-        <div class="stat"><div class="k">PK Size</div><div class="v">33 B</div></div>
+        <button class="subtle" id="btnBench">run benchmark</button>
+        <button class="subtle" id="btnClearLog">clear</button>
       </div>
     </div>
+    <div class="terminal" id="termLog"></div>
+  </section>
 
-    <!-- SIGN -->
-    <div class="card">
-      <h2>2. Sign — Unconditionally-ZK Circuit Proof <span class="step-tag">&exist; sk: BLAKE3(sk) = pk</span></h2>
-      <label for="msgInput">Message to Sign (bound via BLAKE3 Fiat-Shamir)</label>
-      <textarea id="msgInput">Transfer 42 tokens — proven by 14,592-constraint BLAKE3 R1CS + full VEIL unconditional ZK</textarea>
-      <div class="row">
-        <button class="primary" id="btnSign">Sign &amp; Generate ZK Proof</button>
-        <button id="btnCopySig">Copy Signature (Base64)</button>
-      </div>
-      <div class="stats">
-        <div class="stat"><div class="k">Sign Time</div><div class="v" id="signTime">—</div></div>
-        <div class="stat"><div class="k">Proof Size</div><div class="v" id="proofSize">—</div></div>
-        <div class="stat"><div class="k">Opened Queries</div><div class="v" id="leafCount">—</div></div>
-      </div>
-      <div class="bar" id="sizeBar"></div>
-      <div class="legend" id="sizeLegend"></div>
-    </div>
-  </div>
-
-  <!-- VERIFY + TAMPER -->
-  <div class="card" style="margin-bottom: 16px;">
-    <h2>3. Independent Verifier &amp; Adversarial Tamper Lab <span class="step-tag">Zero-Alloc Verify</span></h2>
-    <div style="display:grid; grid-template-columns: 1fr 1fr; gap: 14px;">
-      <div>
-        <label for="verifyPk">Public Key (66 hex chars: profile ‖ BLAKE3(sk))</label>
-        <input id="verifyPk" type="text" placeholder="33-byte hex public key">
-        <label for="verifyMsg">Message</label>
-        <textarea id="verifyMsg"></textarea>
-      </div>
-      <div>
-        <label for="verifySig">Signature (Base64)</label>
-        <textarea id="verifySig" style="min-height: 122px;"></textarea>
-      </div>
-    </div>
-    <div class="row">
-      <button class="primary" id="btnVerify">Verify Signature</button>
-      <button id="btnRestore">Restore Honest Proof</button>
-      <button class="danger" id="btnTamperMsg">Tamper Message</button>
-      <button class="danger" id="btnTamperPk">Tamper PK Digest</button>
-      <button class="danger" id="btnTamperPiop">Flip Masked PIOP (v')</button>
-      <button class="danger" id="btnTamperWitness">Flip Witness Fold (g)</button>
-      <button class="danger" id="btnTamperPhi">Flip VEIL &Phi; (Hadamard)</button>
-      <button class="danger" id="btnTamperMerkle">Flip Merkle Sibling</button>
-    </div>
-    <div style="display:flex; align-items:center; gap:14px; flex-wrap:wrap;">
-      <div id="verifyBadge"></div>
-      <div class="note" id="verifyTimeNote"></div>
-    </div>
-  </div>
-
-  <!-- BENCHMARK -->
-  <div class="card">
-    <h2>4. In-Browser Single-Core WASM Benchmark <span class="step-tag">Live Measurement</span></h2>
-    <p class="note" style="margin-top:0;">Runs warm-up + timed KeyGen, Sign (full BLAKE3 R1CS + Zerocheck + Lincheck + VEIL ZkMultilinearPCS + ZkR1CSEval), and Verify on a single JS/WASM thread right on this device.</p>
-    <div class="row">
-      <button class="primary" id="btnBench">Run Single-Core WASM Benchmark</button>
-    </div>
-    <div id="benchOut"></div>
-  </div>
+  <footer>
+    <span>rust #![no_std] · zero deps · lean 4 verified</span>
+    <a href="https://github.com/angeris/silly-ligerito-veil-signature" target="_blank" rel="noopener">github.com/angeris/silly-ligerito-veil-signature</a>
+  </footer>
 </div>
 
 <script>
@@ -337,16 +459,30 @@
 const WASM_B64 = "__WASM_BASE64__";
 
 const PROFILES = {
-  0: { name: "SecureUdr128",  N: 8192, k: 144, q: 139, fpow: 14, qpow: 16, regime: "Proven UDR (128b)" },
-  1: { name: "CompactUdr128", N: 8192, k: 136, q: 134, fpow: 14, qpow: 20, regime: "Proven UDR (128b)" },
+  0: { name: "secure-udr128",  k: 144 },
+  1: { name: "compact-udr128", k: 136 },
 };
 
 let wasm = null;
 let mem = null;
-let currentPkBytes = null;
-let currentSigBytes = null;
-let currentMsgText = "";
-let signedCount = 0;
+let currentPk = null;
+let currentSig = null;
+let currentMsg = "";
+let lastSignMs = 0;
+
+function log(cmd, detail, status) {
+  const el = document.getElementById("termLog");
+  const line = document.createElement("div");
+  line.className = "log-line";
+  const badge = status === "ok"
+    ? ` <span class="t-ok">ok</span>`
+    : status === "bad"
+      ? ` <span class="t-bad">rejected</span>`
+      : "";
+  line.innerHTML = `<span class="t-cmd">$ ${cmd}</span> ${detail}${badge}`;
+  el.appendChild(line);
+  el.scrollTop = el.scrollHeight;
+}
 
 function b64ToBytes(b64) {
   const bin = atob(b64);
@@ -377,6 +513,13 @@ function randBytes(n) {
   crypto.getRandomValues(b);
   return b;
 }
+function shortHex(bytes) {
+  const h = bytesToHex(bytes);
+  return h.slice(0, 12) + "…" + h.slice(-8);
+}
+function fmtSubMs(dt) {
+  return dt < 0.05 ? "<0.1ms" : `${dt.toFixed(1)}ms`;
+}
 
 function writeWasm(bytes) {
   const ptr = wasm.wasm_alloc(bytes.length);
@@ -384,132 +527,108 @@ function writeWasm(bytes) {
   return ptr;
 }
 
-function renderParams(pid) {
-  const p = PROFILES[pid];
-  const el = document.getElementById("paramStats");
-  el.innerHTML = `
-    <div class="stat"><div class="k">BLAKE3 R1CS</div><div class="v" style="font-size:0.86rem">14,592 rows</div></div>
-    <div class="stat"><div class="k">Witness Matrix</div><div class="v">16 &times; 1024 (+1)</div></div>
-    <div class="stat"><div class="k">VEIL Inner R1CS</div><div class="v">s=92, m'=2</div></div>
-    <div class="stat"><div class="k">Domain / Pad</div><div class="v">N=${p.N}, k=${p.k}</div></div>
-    <div class="stat"><div class="k">Queries / PoW</div><div class="v">${p.q} / ${p.fpow}b+${p.qpow}b</div></div>
-    <div class="stat"><div class="k">ZK Guarantee</div><div class="v" style="color:var(--ok)">Unconditional (&infin;)</div></div>
-  `;
-}
-
-async function resolveSecretBytes() {
+async function resolveSecret() {
   const raw = document.getElementById("secretInput").value.trim();
   if (!raw) return randBytes(64);
   const asHex = hexToBytes(raw);
   if (asHex && asHex.length === 64) return asHex;
   const enc = new TextEncoder().encode(raw);
   if (crypto && crypto.subtle) {
-    const d1 = new Uint8Array(await crypto.subtle.digest("SHA-512", enc));
-    return d1;
+    return new Uint8Array(await crypto.subtle.digest("SHA-512", enc));
   }
   const out = new Uint8Array(64);
   for (let i = 0; i < enc.length; i++) out[i % 64] ^= enc[i];
   return out;
 }
 
-function doKeygen(pid, secret64) {
-  const pSec = writeWasm(secret64);
+function doKeygen(pid, sk) {
+  const pSk = writeWasm(sk);
   const pPk = wasm.wasm_alloc(33);
   const t0 = performance.now();
-  const rc = wasm.wasm_keygen(pid, pSec, pPk);
+  const rc = wasm.wasm_keygen(pid, pSk, pPk);
   const dt = performance.now() - t0;
   const pk = new Uint8Array(mem.buffer, pPk, 33).slice();
-  wasm.wasm_dealloc(pSec, 64);
+  wasm.wasm_dealloc(pSk, 64);
   wasm.wasm_dealloc(pPk, 33);
   if (rc !== 0) throw new Error("keygen failed");
   return { pk, dt };
 }
 
-function doSign(msgBytes, signSeed) {
+function doSign(msgBytes, seed) {
   const pMsg = writeWasm(msgBytes);
-  const pSeed = writeWasm(signSeed);
+  const pSeed = writeWasm(seed);
   const pLen = wasm.wasm_alloc(4);
   const t0 = performance.now();
   const pSig = wasm.wasm_sign(pMsg, msgBytes.length, pSeed, pLen);
   const dt = performance.now() - t0;
-  const sigLen = new DataView(mem.buffer).getUint32(pLen, true);
-  const sig = new Uint8Array(mem.buffer, pSig, sigLen).slice();
+  const len = new DataView(mem.buffer).getUint32(pLen, true);
+  const sig = new Uint8Array(mem.buffer, pSig, len).slice();
   wasm.wasm_dealloc(pMsg, msgBytes.length);
   wasm.wasm_dealloc(pSeed, 32);
   wasm.wasm_dealloc(pLen, 4);
-  wasm.wasm_dealloc(pSig, sigLen);
+  wasm.wasm_dealloc(pSig, len);
   return { sig, dt };
 }
 
-function doVerify(pkBytes, msgBytes, sigBytes) {
-  const pPk = writeWasm(pkBytes);
+function doVerify(pk, msgBytes, sig) {
+  const pPk = writeWasm(pk);
   const pMsg = writeWasm(msgBytes);
-  const pSig = writeWasm(sigBytes);
+  const pSig = writeWasm(sig);
   const t0 = performance.now();
-  const rc = wasm.wasm_verify(pPk, pMsg, msgBytes.length, pSig, sigBytes.length);
+  const rc = wasm.wasm_verify(pPk, pMsg, msgBytes.length, pSig, sig.length);
   const dt = performance.now() - t0;
   wasm.wasm_dealloc(pPk, 33);
   wasm.wasm_dealloc(pMsg, msgBytes.length);
-  wasm.wasm_dealloc(pSig, sigBytes.length);
+  wasm.wasm_dealloc(pSig, sig.length);
   return { ok: rc === 1, rc, dt };
 }
 
-function getBreakdown(sigBytes) {
-  const pSig = writeWasm(sigBytes);
+function getBreakdown(sig) {
+  const pSig = writeWasm(sig);
   const pOut = wasm.wasm_alloc(32);
-  const rc = wasm.wasm_sig_breakdown(pSig, sigBytes.length, pOut);
+  const rc = wasm.wasm_sig_breakdown(pSig, sig.length, pOut);
   const dv = new DataView(mem.buffer, pOut, 32);
-  const vals = [];
-  for (let i = 0; i < 8; i++) vals.push(dv.getUint32(i * 4, true));
-  wasm.wasm_dealloc(pSig, sigBytes.length);
+  const v = [];
+  for (let i = 0; i < 8; i++) v.push(dv.getUint32(i * 4, true));
+  wasm.wasm_dealloc(pSig, sig.length);
   wasm.wasm_dealloc(pOut, 32);
   if (rc !== 0) return null;
   return {
-    total: vals[0], headerPiop: vals[1], witPcs: vals[2], veilR1cs: vals[3],
-    leaves: vals[4], merkle: vals[5], uniqueQ: vals[6], merkleHashes: vals[7]
+    total: v[0], piop: v[1], pcs: v[2], veil: v[3],
+    leaves: v[4], merkle: v[5], queries: v[6], hashes: v[7]
   };
 }
 
-function renderBreakdown(bd) {
-  const segs = [
-    { name: "Header+PIOP (v')", val: bd.headerPiop, color: "#94a3b8" },
-    { name: "Witness PCS (g)",  val: bd.witPcs,     color: "#5eead4" },
-    { name: "VEIL R1CS (x',Φ)", val: bd.veilR1cs,   color: "#60a5fa" },
-    { name: "Opened leaves",    val: bd.leaves,     color: "#fbbf24" },
-    { name: "Merkle siblings",  val: bd.merkle,     color: "#a78bfa" },
-  ];
-  document.getElementById("sizeBar").innerHTML = segs
-    .map(s => `<div style="width:${(100 * s.val / bd.total).toFixed(2)}%;background:${s.color}" title="${s.name}: ${s.val.toLocaleString()} B"></div>`)
-    .join("");
-  document.getElementById("sizeLegend").innerHTML = segs
-    .map(s => `<span><i class="dot" style="background:${s.color}"></i>${s.name}: ${(s.val / 1024).toFixed(1)} KiB</span>`)
-    .join("");
-  document.getElementById("leafCount").textContent = `${bd.uniqueQ} (${bd.merkleHashes} hashes)`;
+function clearFaults() {
+  document.querySelectorAll("button.fault").forEach(b => b.classList.remove("active"));
+}
+function markFault(id) {
+  clearFaults();
+  document.getElementById(id).classList.add("active");
 }
 
-function runVerifyUI() {
-  const pk = hexToBytes(document.getElementById("verifyPk").value);
-  const msg = new TextEncoder().encode(document.getElementById("verifyMsg").value);
-  let sig;
-  try {
-    sig = b64ToBytes(document.getElementById("verifySig").value.trim());
-  } catch (_) {
-    sig = null;
-  }
-  const badge = document.getElementById("verifyBadge");
-  const note = document.getElementById("verifyTimeNote");
-  if (!pk || pk.length !== 33 || !sig || sig.length === 0) {
-    badge.innerHTML = `<span class="badge bad">MALFORMED INPUT</span>`;
-    note.textContent = "Public key must be 33 bytes (66 hex chars) and signature valid Base64.";
-    return;
-  }
-  const res = doVerify(pk, msg, sig);
+function showVerify(pk, msgText, sig, label, includeSignTime, detailText) {
+  const box = document.getElementById("verifyBox");
+  const verdict = document.getElementById("verifyVerdict");
+  const detail = document.getElementById("verifyDetail");
+  const stats = document.getElementById("verifyStats");
+  const msgBytes = new TextEncoder().encode(msgText);
+  const res = doVerify(pk, msgBytes, sig);
+  const kb = (sig.length / 1024).toFixed(2);
+  detail.textContent = detailText || "";
   if (res.ok) {
-    badge.innerHTML = `<span class="badge ok">VALID PROOF — BLAKE3 PREIMAGE KNOWLEDGE VERIFIED</span>`;
+    box.className = "verdict-bar ok";
+    verdict.textContent = "✓ valid proof";
+    stats.textContent = includeSignTime
+      ? `${kb} KiB · sign ${lastSignMs.toFixed(0)}ms · verify ${res.dt.toFixed(1)}ms`
+      : `${kb} KiB · verify ${res.dt.toFixed(1)}ms`;
+    log(label, `<span class="t-num">${kb} KiB</span> · <span class="t-num">${res.dt.toFixed(1)}ms</span>`, "ok");
   } else {
-    badge.innerHTML = `<span class="badge bad">INVALID / REJECTED (code ${res.rc})</span>`;
+    box.className = "verdict-bar bad";
+    verdict.textContent = "✗ rejected";
+    stats.textContent = `verify ${res.dt.toFixed(1)}ms`;
+    log(label, `<span class="t-num">${res.dt.toFixed(1)}ms</span>`, "bad");
   }
-  note.textContent = `Verified in ${res.dt.toFixed(2)} ms (${(sig.length / 1024).toFixed(2)} KiB)`;
 }
 
 async function init() {
@@ -520,176 +639,180 @@ async function init() {
 
   const pid = parseInt(document.getElementById("profileSelect").value, 10);
   wasm.wasm_init_profile(pid);
-  renderParams(pid);
 
-  const status = document.getElementById("wasmStatus");
-  status.textContent = `WASM Ready (${(bytes.length / 1024).toFixed(1)} KiB)`;
+  document.getElementById("wasmDot").className = "dot";
+  document.getElementById("wasmStatus").textContent = `${(bytes.length / 1024).toFixed(0)} KiB wasm`;
+  log("init", `<span class="t-dim">${PROFILES[pid].name} (${(bytes.length / 1024).toFixed(1)} KiB wasm)</span>`, "ok");
 
   document.getElementById("profileSelect").addEventListener("change", () => {
     const id = parseInt(document.getElementById("profileSelect").value, 10);
     wasm.wasm_init_profile(id);
-    renderParams(id);
-  });
-
-  document.getElementById("btnRandSecret").addEventListener("click", () => {
-    document.getElementById("secretInput").value = bytesToHex(randBytes(64));
+    log("profile", `<span class="t-dim">${PROFILES[id].name}</span>`, "ok");
+    document.getElementById("btnKeygen").click();
   });
 
   document.getElementById("btnKeygen").addEventListener("click", async () => {
     const id = parseInt(document.getElementById("profileSelect").value, 10);
-    const sec = await resolveSecretBytes();
-    const { pk, dt } = doKeygen(id, sec);
-    currentPkBytes = pk;
-    signedCount = 0;
-    document.getElementById("secretHex").textContent = bytesToHex(sec);
+    const sk = await resolveSecret();
+    const { pk, dt } = doKeygen(id, sk);
+    currentPk = pk;
     document.getElementById("pkHex").textContent = bytesToHex(pk);
-    document.getElementById("kgTime").textContent = `${dt.toFixed(3)} ms`;
-    document.getElementById("sigCount").textContent = `0 (∞ ZK)`;
-    document.getElementById("verifyPk").value = bytesToHex(pk);
+    document.getElementById("secretHex").textContent = bytesToHex(sk);
+    clearFaults();
+    log("keygen", `pk=<span class="t-dim">${shortHex(pk)}</span> <span class="t-num">${fmtSubMs(dt)}</span>`, "ok");
+  });
+
+  document.getElementById("btnCopyPk").addEventListener("click", async () => {
+    if (!currentPk) return;
+    await navigator.clipboard.writeText(bytesToHex(currentPk));
+    log("copy", `<span class="t-dim">pk copied</span>`, "ok");
   });
 
   document.getElementById("btnSign").addEventListener("click", () => {
-    if (!currentPkBytes) {
-      alert("Generate a KeyPair first!");
-      return;
-    }
+    if (!currentPk) return;
     const msgText = document.getElementById("msgInput").value;
     const msgBytes = new TextEncoder().encode(msgText);
     const { sig, dt } = doSign(msgBytes, randBytes(32));
-    currentSigBytes = sig;
-    currentMsgText = msgText;
-    signedCount++;
-    document.getElementById("sigCount").textContent = `${signedCount} (∞ ZK)`;
-    document.getElementById("signTime").textContent = `${dt.toFixed(1)} ms`;
-    document.getElementById("proofSize").textContent = `${(sig.length / 1024).toFixed(2)} KiB (${sig.length.toLocaleString()} B)`;
+    currentSig = sig;
+    currentMsg = msgText;
+    lastSignMs = dt;
+    clearFaults();
 
-    const bd = getBreakdown(sig);
-    if (bd) renderBreakdown(bd);
-
-    document.getElementById("verifyPk").value = bytesToHex(currentPkBytes);
-    document.getElementById("verifyMsg").value = msgText;
     document.getElementById("verifySig").value = bytesToB64(sig);
-    runVerifyUI();
+    const bd = getBreakdown(sig);
+    if (bd) {
+      document.getElementById("breakdownBox").textContent =
+        `total ${(bd.total/1024).toFixed(2)} KiB (${bd.total.toLocaleString()} B) = ` +
+        `piop ${(bd.piop/1024).toFixed(1)}k + pcs ${(bd.pcs/1024).toFixed(1)}k + ` +
+        `veil ${(bd.veil/1024).toFixed(1)}k + leaves ${(bd.leaves/1024).toFixed(1)}k (${bd.queries}q) + ` +
+        `merkle ${(bd.merkle/1024).toFixed(1)}k (${bd.hashes}h)`;
+    }
+    log("sign", `<span class="t-num">${(sig.length / 1024).toFixed(2)} KiB</span> in <span class="t-num">${dt.toFixed(0)}ms</span>`, "ok");
+    showVerify(currentPk, currentMsg, currentSig, "verify", true);
   });
 
   document.getElementById("btnCopySig").addEventListener("click", async () => {
-    if (!currentSigBytes) return;
-    await navigator.clipboard.writeText(bytesToB64(currentSigBytes));
+    if (!currentSig) return;
+    await navigator.clipboard.writeText(bytesToB64(currentSig));
+    log("copy", `<span class="t-dim">signature copied (${(currentSig.length/1024).toFixed(1)} KiB)</span>`, "ok");
   });
 
-  document.getElementById("btnVerify").addEventListener("click", runVerifyUI);
+  document.getElementById("btnVerifyManual").addEventListener("click", () => {
+    if (!currentPk) return;
+    try {
+      const sig = b64ToBytes(document.getElementById("verifySig").value.trim());
+      clearFaults();
+      showVerify(currentPk, document.getElementById("msgInput").value, sig, "verify --manual", false);
+    } catch (_) {
+      const box = document.getElementById("verifyBox");
+      box.className = "verdict-bar bad";
+      document.getElementById("verifyVerdict").textContent = "✗ invalid base64";
+      document.getElementById("verifyStats").textContent = "";
+    }
+  });
 
   document.getElementById("btnRestore").addEventListener("click", () => {
-    if (!currentPkBytes || !currentSigBytes) return;
-    document.getElementById("verifyPk").value = bytesToHex(currentPkBytes);
-    document.getElementById("verifyMsg").value = currentMsgText;
-    document.getElementById("verifySig").value = bytesToB64(currentSigBytes);
-    runVerifyUI();
+    if (!currentPk || !currentSig) return;
+    document.getElementById("msgInput").value = currentMsg;
+    document.getElementById("verifySig").value = bytesToB64(currentSig);
+    clearFaults();
+    showVerify(currentPk, currentMsg, currentSig, "restore && verify", true);
   });
 
   document.getElementById("btnTamperMsg").addEventListener("click", () => {
-    const el = document.getElementById("verifyMsg");
-    el.value = el.value + " [tampered]";
-    runVerifyUI();
+    if (!currentPk || !currentSig) return;
+    markFault("btnTamperMsg");
+    showVerify(
+      currentPk, currentMsg + "!", currentSig, "tamper --msg", false,
+      "appended '!' to the message — Fiat-Shamir transcript diverges"
+    );
   });
 
   document.getElementById("btnTamperPk").addEventListener("click", () => {
-    if (!currentPkBytes) return;
-    const pk = currentPkBytes.slice();
+    if (!currentPk || !currentSig) return;
+    const pk = currentPk.slice();
     pk[1] ^= 0x01;
-    document.getElementById("verifyPk").value = bytesToHex(pk);
-    runVerifyUI();
+    markFault("btnTamperPk");
+    showVerify(
+      pk, currentMsg, currentSig, "tamper --pk", false,
+      "flipped 1 bit of the 32-byte BLAKE3 public key digest — public-input pinning fails"
+    );
   });
 
   document.getElementById("btnTamperPiop").addEventListener("click", () => {
-    if (!currentSigBytes) return;
-    const sig = currentSigBytes.slice();
-    // v_masked starts at byte offset 1 + 32 + 8 + 8 = 49.
+    if (!currentPk || !currentSig) return;
+    const sig = currentSig.slice();
     sig[49] ^= 0x01;
-    document.getElementById("verifySig").value = bytesToB64(sig);
-    runVerifyUI();
-  });
-
-  document.getElementById("btnTamperWitness").addEventListener("click", () => {
-    if (!currentSigBytes) return;
-    const sig = currentSigBytes.slice();
-    // g_data starts at byte offset 49 + (92 + 6) * 16 = 1617.
-    sig[1617] ^= 0x01;
-    document.getElementById("verifySig").value = bytesToB64(sig);
-    runVerifyUI();
+    markFault("btnTamperPiop");
+    showVerify(
+      currentPk, currentMsg, sig, "tamper --piop", false,
+      "flipped 1 bit in masked sumcheck transcript v'[0] (byte 49) — VEIL linear check fails"
+    );
   });
 
   document.getElementById("btnTamperPhi").addEventListener("click", () => {
-    if (!currentSigBytes) return;
-    const sig = currentSigBytes.slice();
-    const kPad = PROFILES[sig[0]].k;
-    // phi starts after g_data(1024), g_pad(k), x_dot_data(100), x_dot_pad(k), x_had_data(4), x_had_pad(k).
-    const off = 1617 + (1024 + kPad + 100 + kPad + 4 + kPad) * 16;
-    sig[off] ^= 0x01;
-    document.getElementById("verifySig").value = bytesToB64(sig);
-    runVerifyUI();
+    if (!currentPk || !currentSig) return;
+    const sig = currentSig.slice();
+    const k = PROFILES[sig[0]].k;
+    sig[1617 + (1024 + k + 100 + k + 4 + k) * 16] ^= 0x01;
+    markFault("btnTamperPhi");
+    showVerify(
+      currentPk, currentMsg, sig, "tamper --veil-phi", false,
+      "flipped 1 bit in VEIL ZkHadamard product polynomial Φ — ⟨u, D(Φ)⟩ ≠ γ"
+    );
   });
 
   document.getElementById("btnTamperMerkle").addEventListener("click", () => {
-    if (!currentSigBytes) return;
-    const sig = currentSigBytes.slice();
+    if (!currentPk || !currentSig) return;
+    const sig = currentSig.slice();
     sig[sig.length - 1] ^= 0x01;
-    document.getElementById("verifySig").value = bytesToB64(sig);
-    runVerifyUI();
+    markFault("btnTamperMerkle");
+    showVerify(
+      currentPk, currentMsg, sig, "tamper --merkle", false,
+      "flipped 1 bit in the last BLAKE3 Merkle sibling hash — root check fails"
+    );
+  });
+
+  document.getElementById("btnClearLog").addEventListener("click", () => {
+    document.getElementById("termLog").innerHTML = "";
   });
 
   document.getElementById("btnBench").addEventListener("click", () => {
-    const out = document.getElementById("benchOut");
-    out.innerHTML = `<p class="note">Benchmarking both 128-bit UDR circuit profiles in single-threaded WASM...</p>`;
+    log("bench", `<span class="t-dim">running warm-up + 3x per profile…</span>`);
     setTimeout(() => {
-      const msg = new TextEncoder().encode("VEIL-Ligerito v2 BLAKE3 R1CS WASM benchmark");
-      let rows = "";
-      for (const pid of [0, 1]) {
-        wasm.wasm_init_profile(pid);
-        const w0 = doKeygen(pid, randBytes(64));
+      const msg = new TextEncoder().encode("veil-ligerito wasm bench");
+      for (const id of [0, 1]) {
+        wasm.wasm_init_profile(id);
+        const w0 = doKeygen(id, randBytes(64));
         const s0 = doSign(msg, randBytes(32));
-        const v0 = doVerify(w0.pk, msg, s0.sig);
-        if (!v0.ok) throw new Error("self-check failed for " + PROFILES[pid].name);
-
+        if (!doVerify(w0.pk, msg, s0.sig).ok) throw new Error("self-check failed");
         const N = 3;
-        let kgSum = 0, signSum = 0, verSum = 0, lastLen = 0;
+        let sSum = 0, vSum = 0, len = 0;
         for (let i = 0; i < N; i++) {
-          const kg = doKeygen(pid, randBytes(64));
-          kgSum += kg.dt;
+          const kg = doKeygen(id, randBytes(64));
           const sg = doSign(msg, randBytes(32));
-          signSum += sg.dt;
-          lastLen = sg.sig.length;
           const vr = doVerify(kg.pk, msg, sg.sig);
           if (!vr.ok) throw new Error("verify failed");
-          verSum += vr.dt;
+          sSum += sg.dt;
+          vSum += vr.dt;
+          len = sg.sig.length;
         }
-        rows += `<tr>
-          <td>${PROFILES[pid].name}</td>
-          <td>${PROFILES[pid].regime}</td>
-          <td>${(lastLen / 1024).toFixed(2)} KiB (${lastLen.toLocaleString()} B)</td>
-          <td>${(kgSum / N).toFixed(3)} ms</td>
-          <td>${(signSum / N).toFixed(1)} ms</td>
-          <td>${(verSum / N).toFixed(2)} ms</td>
-        </tr>`;
+        const name = PROFILES[id].name.padEnd(14, " ");
+        log("result", `${name} <span class="t-num">${(len/1024).toFixed(1)} KiB</span> · sign <span class="t-num">${(sSum/N).toFixed(0)}ms</span> · verify <span class="t-num">${(vSum/N).toFixed(1)}ms</span>`, "ok");
       }
-      out.innerHTML = `<table>
-        <thead><tr><th>Profile</th><th>Regime</th><th>Proof Size</th><th>KeyGen (avg)</th><th>Sign (avg)</th><th>Verify (avg)</th></tr></thead>
-        <tbody>${rows}</tbody>
-      </table>`;
-      if (currentPkBytes) {
-        wasm.wasm_init_profile(currentPkBytes[0]);
-      }
+      if (currentPk) wasm.wasm_init_profile(currentPk[0]);
     }, 30);
   });
 
-  // Auto-run an initial KeyGen + Sign + Verify demo so the page is immediately alive!
-  document.getElementById("btnKeygen").click();
+  // Auto-run once on load.
+  await document.getElementById("btnKeygen").click();
   setTimeout(() => document.getElementById("btnSign").click(), 30);
 }
 
 init().catch(err => {
-  document.getElementById("wasmStatus").textContent = "WASM Error: " + err.message;
-  document.getElementById("wasmStatus").style.color = "#f87171";
+  document.getElementById("wasmDot").className = "dot err";
+  document.getElementById("wasmStatus").textContent = "error";
+  log("init", err.message, "bad");
 });
 </script>
 </body>
