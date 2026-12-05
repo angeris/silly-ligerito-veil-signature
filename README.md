@@ -1,3 +1,7 @@
+# Is this slop?
+
+Yes.
+
 # VEIL-Ligerito: Stateless Unconditionally-ZK BLAKE3-Preimage Signatures
 
 A bare-metal, zero-dependency Rust (`#![no_std]` + `alloc`) **stateless, unbounded-use, unconditionally zero-knowledge** hash-preimage signature scheme built from:
