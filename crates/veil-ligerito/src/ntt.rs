@@ -139,25 +139,80 @@ impl AdditiveNtt {
         self.forward_from_layer(out, log_inv_rate);
     }
 
-    /// Evaluate the LCH novel-basis polynomial `P(z) = Σ_{j=0}^{K-1} coeffs[j] · X_j(z)`
-    /// at an arbitrary field point `z ∈ GF(2^128)` (including out-of-domain points `z ∉ D`).
+    /// Reed-Solomon encode `msg` of *arbitrary* length `K <= N` into `out` (length `N = 2^log_n`).
     ///
-    /// Uses the recursive definition of the normalized subspace polynomials `Ŵ_i(z)`:
-    /// `W_0(z) = z`, `W_{i+1}(z) = W_i(z) · (W_i(z) + W_i(β_i))`, `Ŵ_i(z) = W_i(z) / W_i(β_i)`.
-    /// Then `X_j(z) = ∏_{bit i of j is 1} Ŵ_i(z)`, evaluated in `O(K)` multiplications.
+    /// Zero-pads `msg` up to `k_pow2 = K.next_power_of_two()`, replicates into `out`,
+    /// and runs only the remaining `log_k_pow2` NTT layers. Zero heap allocations.
+    #[inline]
+    pub fn rs_encode_arbitrary(&self, msg: &[F128], out: &mut [F128]) {
+        let k = msg.len();
+        let n = out.len();
+        debug_assert!(k > 0 && k <= n);
+        debug_assert_eq!(n, 1usize << self.log_n);
+
+        let k_pow2 = k.next_power_of_two();
+        let log_k = k_pow2.trailing_zeros() as usize;
+        let log_inv_rate = self.log_n - log_k;
+
+        for chunk in out.chunks_exact_mut(k_pow2) {
+            chunk[..k].copy_from_slice(msg);
+            for slot in &mut chunk[k..] {
+                *slot = F128::ZERO;
+            }
+        }
+
+        self.forward_from_layer(out, log_inv_rate);
+    }
+
+    /// Inverse LCH Additive NTT in place on `data` (length `2^log_n`).
+    ///
+    /// Exact inverse of `forward_from_layer(data, 0)`: runs the butterfly layers in reverse
+    /// order using the identical precomputed twiddles.
+    #[inline]
+    pub fn inverse(&self, data: &mut [F128]) {
+        let n = 1usize << self.log_n;
+        debug_assert_eq!(data.len(), n);
+
+        for l in (0..self.log_n).rev() {
+            let half = 1usize << (self.log_n - l - 1);
+            let block_size = half << 1;
+            let twiddles = &self.layer_twiddles[l];
+
+            // Block 0: twiddle == 0 -> inverse of (bot += top) is (bot += top).
+            {
+                let (top, bot) = data[..block_size].split_at_mut(half);
+                for i in 0..half {
+                    bot[i] += top[i];
+                }
+            }
+
+            // Blocks 1..2^l: inverse of (u = top + bot*tw; top = u; bot += u) is
+            // (bot += top; top += bot*tw).
+            for (b, &tw) in twiddles.iter().enumerate().skip(1) {
+                let offset = b * block_size;
+                let (top, bot) = data[offset..offset + block_size].split_at_mut(half);
+                for i in 0..half {
+                    let b_orig = bot[i] + top[i];
+                    bot[i] = b_orig;
+                    top[i] += b_orig * tw;
+                }
+            }
+        }
+    }
+
+    /// Evaluate the LCH novel-basis polynomial `P(z) = Σ_{j=0}^{K-1} coeffs[j] · X_j(z)`
+    /// at an arbitrary field point `z ∈ GF(2^128)` for any `1 <= K <= 2048` (not required
+    /// to be a power of 2). Zero heap allocations.
     pub fn eval_lch_poly(&self, coeffs: &[F128], z: F128) -> F128 {
         let k = coeffs.len();
-        debug_assert!(k.is_power_of_two() && k <= (1usize << self.log_n));
-        let log_k = k.trailing_zeros() as usize;
+        if k == 0 {
+            return F128::ZERO;
+        }
+        let k_pow2 = k.next_power_of_two();
+        debug_assert!(k_pow2 <= 2048 && k_pow2 <= (1usize << self.log_n));
+        let log_k = k_pow2.trailing_zeros() as usize;
 
         // Compute normalized subspace polynomial evaluations Ŵ_0(z), ..., Ŵ_{log_k-1}(z).
-        // Since Ŵ_i(z) = W_i(z) / W_i(β_i), note that:
-        //   Ŵ_0(z) = z / β_0 = z (since β_0 = 1)
-        //   W_{i+1}(z) = W_i(z)·(W_i(z) + W_i(β_i)) = W_i(β_i)^2 · Ŵ_i(z) · (Ŵ_i(z) + 1)
-        //   W_{i+1}(β_{i+1}) = W_i(β_i)^2 · Ŵ_i(β_{i+1}) · (Ŵ_i(β_{i+1}) + 1)
-        // Therefore:
-        //   Ŵ_{i+1}(z) = Ŵ_i(z)·(Ŵ_i(z) + 1) / (Ŵ_i(β_{i+1})·(Ŵ_i(β_{i+1}) + 1))!
-        // Note: `evals[i][1]` is exactly `Ŵ_i(β_{i+1})`.
         let mut w_hat = [F128::ZERO; 16];
         debug_assert!(log_k <= 16);
         if log_k > 0 {
@@ -169,15 +224,11 @@ impl AdditiveNtt {
             }
         }
 
-        // Fold coefficients top-down using the binary tree structure of X_j(z):
-        // X_{j + 2^b}(z) = Ŵ_b(z) · X_j(z).
-        // Evaluating Σ_{j<K} c_j X_j(z) takes just K - 1 multiplications in a stack buffer!
-        // Stack buffer supports K up to 1024 with zero heap allocations.
-        let mut fold = [F128::ZERO; 1024];
-        debug_assert!(k <= 1024);
+        // Fold coefficients top-down using the binary tree structure X_{j + 2^b}(z) = Ŵ_b(z) · X_j(z).
+        let mut fold = [F128::ZERO; 2048];
         fold[..k].copy_from_slice(coeffs);
 
-        let mut len = k;
+        let mut len = k_pow2;
         for b in (0..log_k).rev() {
             let half = len >> 1;
             let w = w_hat[b];

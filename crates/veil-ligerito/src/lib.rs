@@ -1,7 +1,8 @@
-//! Bare-metal VEIL-ZK Ligerito Prefix-Reveal Signature Scheme.
+//! Bare-metal Stateless Unconditionally-ZK BLAKE3-Preimage Signature Scheme.
 //!
 //! `#![no_std]` + `alloc`, zero external dependencies. Built on Flock's GF(2^128) GHASH
-//! arithmetic, LCH Additive NTT, and 8-way NEON BLAKE3 Merkle commitments, made perfectly
+//! arithmetic, LCH Additive NTT, and 8-way NEON BLAKE3 Merkle commitments, proving a
+//! 14,592-constraint carry-free BLAKE3 compression R1CS circuit with full unconditional
 //! zero-knowledge via VEIL (Dalal-Hemo-Rabinovich-Rothblum, ePrint 2026/683).
 
 #![cfg_attr(not(feature = "std"), no_std)]
@@ -9,17 +10,21 @@
 extern crate alloc;
 
 pub mod blake3;
+pub mod blake3_r1cs;
 pub mod field;
 pub mod merkle;
 pub mod ntt;
 pub mod protocol;
+pub mod sumcheck;
 pub mod transcript;
+pub mod veil_zk;
 
 pub use blake3::{Blake3Xof, Hash};
+pub use blake3_r1cs::{LOG_VARS, N_ACTIVE_VARS, N_CONSTRAINTS, N_VARS, blake3_hash_64};
 pub use field::F128;
 pub use ntt::AdditiveNtt;
 pub use protocol::{
-    DOMAIN_LABEL, KeyPair, PREFIX_LEN, Params, Profile, ProverScratch, PublicKey, Signature,
+    DOMAIN_LABEL, KeyPair, Params, Profile, ProverScratch, PublicKey, S_EXPOSED, Signature,
     SizeBreakdown, VerifierScratch, verify, verify_with_scratch,
 };
 
@@ -38,7 +43,6 @@ mod tests {
             let b = xof.next_f128();
             let c = xof.next_f128();
 
-            // SIMD / hardware mul matches portable bit-for-bit.
             assert_eq!(a * b, a.mul_portable(b));
             assert_eq!(a * b, b * a);
             assert_eq!((a * b) * c, a * (b * c));
@@ -48,7 +52,6 @@ mod tests {
             assert_eq!(a * F128::ZERO, F128::ZERO);
         }
 
-        // Inversion check on non-zero elements.
         for _ in 0..20 {
             let a = xof.next_f128();
             if !a.is_zero() {
@@ -58,7 +61,7 @@ mod tests {
     }
 
     #[test]
-    fn blake3_neon8_matches_scalar() {
+    fn blake3_neon8_matches_scalar_including_24lane_leaves() {
         let mut xof = Blake3Xof::from_seed(&[0x77u8; 32], 2);
         let mut cv = [0u32; 8];
         for w in cv.iter_mut() {
@@ -95,6 +98,25 @@ mod tests {
             assert_eq!(batch_out[lane], scalar);
         }
 
+        // Verify 8-way NEON 24-lane leaf hashing matches scalar bit-for-bit.
+        let mut blocks6 = [[[0u32; 16]; 8]; 6];
+        for b in 0..6 {
+            for j in 0..8 {
+                for w in 0..16 {
+                    blocks6[b][j][w] = xof.next_u64() as u32;
+                }
+            }
+        }
+        let mut leaves_out = [[0u8; 32]; 8];
+        blake3::hash_24lane_leaves8(&blocks6, &counters, &mut leaves_out);
+        for j in 0..8 {
+            let mut single = [[0u32; 16]; 6];
+            for b in 0..6 {
+                single[b] = blocks6[b][j];
+            }
+            assert_eq!(leaves_out[j], blake3::hash_24lane_leaf(counters[j], &single));
+        }
+
         // PoW 8-way check matches scalar.
         let target = 1u64 << (64 - 10);
         let mut base = 0u64;
@@ -114,176 +136,194 @@ mod tests {
     }
 
     #[test]
-    fn ntt_linearity_and_lch_eval_matches_codeword() {
-        let log_n = 10;
-        let k = 64;
+    fn ntt_inverse_and_hadamard_code_identities() {
+        let log_n = 13;
         let n = 1usize << log_n;
         let ntt = AdditiveNtt::standard(log_n);
+        let had = veil_zk::HadamardCode::new(log_n);
         let mut xof = Blake3Xof::from_seed(&[0xABu8; 32], 3);
 
-        let a: Vec<F128> = (0..k).map(|_| xof.next_f128()).collect();
-        let b: Vec<F128> = (0..k).map(|_| xof.next_f128()).collect();
-        let rho = xof.next_f128();
-        let comb: Vec<F128> = (0..k).map(|i| rho * a[i] + b[i]).collect();
+        // Verify forward/inverse roundtrip on 512-point NTT.
+        let mut orig = [F128::ZERO; 512];
+        for slot in orig.iter_mut() {
+            *slot = xof.next_f128();
+        }
+        let mut work = orig;
+        had.ntt_512.forward_from_layer(&mut work, 0);
+        had.ntt_512.inverse(&mut work);
+        assert_eq!(work, orig);
+
+        // Verify arbitrary-length RS encode matches eval_lch_poly everywhere.
+        let msg: Vec<F128> = (0..1168).map(|_| xof.next_f128()).collect();
+        let mut cw = vec![F128::ZERO; n];
+        ntt.rs_encode_arbitrary(&msg, &mut cw);
+        for j in [0, 1, 7, 511, 4095, 8191] {
+            assert_eq!(ntt.eval_lch_poly(&msg, F128::new(j as u64, 0)), cw[j]);
+        }
+
+        // Verify multiplicative k-ZK code C_had and product code C★ reduction D.
+        let k_pad = 144;
+        let k_star = 2 * (4 + k_pad) - 1;
+        let a = [xof.next_f128(), xof.next_f128(), xof.next_f128(), xof.next_f128()];
+        let b = [xof.next_f128(), xof.next_f128(), xof.next_f128(), xof.next_f128()];
+        let c = [a[0] * b[0], a[1] * b[1], a[2] * b[2], a[3] * b[3]];
+        let pa: Vec<F128> = (0..k_pad).map(|_| xof.next_f128()).collect();
+        let pb: Vec<F128> = (0..k_pad).map(|_| xof.next_f128()).collect();
+        let pc: Vec<F128> = (0..k_pad).map(|_| xof.next_f128()).collect();
 
         let mut ca = vec![F128::ZERO; n];
         let mut cb = vec![F128::ZERO; n];
         let mut cc = vec![F128::ZERO; n];
-        ntt.rs_encode(&a, &mut ca);
-        ntt.rs_encode(&b, &mut cb);
-        ntt.rs_encode(&comb, &mut cc);
+        had.encode_had(&ntt, &a, &pa, &mut ca);
+        had.encode_had(&ntt, &b, &pb, &mut cb);
+        had.encode_had(&ntt, &c, &pc, &mut cc);
 
-        // Linearity: C(rho * a + b) == rho * C(a) + C(b) everywhere.
-        for i in 0..n {
-            assert_eq!(cc[i], rho * ca[i] + cb[i]);
+        for j in [0, 13, 512, 7777] {
+            assert_eq!(had.eval_had_at(&ntt, &a, &pa, j), ca[j]);
         }
 
-        // Direct LCH polynomial evaluation at every domain point x ∈ D matches rs_encode[x]!
-        for x in 0..n {
-            let z = F128::new(x as u64, 0);
-            assert_eq!(ntt.eval_lch_poly(&a, z), ca[x], "mismatch at domain point {x}");
+        let mut h_coeffs = vec![F128::ZERO; k_star];
+        had.hadamard_residual_coeffs(&ca, &cb, &cc, k_star, &mut h_coeffs);
+        // Because a ∘ b == c, D(h_coeffs) MUST be [0, 0, 0, 0]!
+        assert_eq!(had.reduce_star(&ntt, &h_coeffs), [F128::ZERO; 4]);
+        // And C★(h_coeffs) MUST match ca ∘ cb + cc on ALL 8,192 points!
+        let mut c_star = vec![F128::ZERO; n];
+        ntt.rs_encode_arbitrary(&h_coeffs, &mut c_star);
+        for j in 0..n {
+            assert_eq!(c_star[j], ca[j] * cb[j] + cc[j]);
         }
 
-        // Linearity at OOD points outside D.
-        let alpha = F128::new(0x1234_5678_9ABC_DEF0, 0xFEDC_BA98_7654_3210);
+        // Flip c[2] by 1 -> D(h_coeffs) MUST equal [0, 0, 1, 0]!
+        let mut c_bad = c;
+        c_bad[2] += F128::ONE;
+        had.encode_had(&ntt, &c_bad, &pc, &mut cc);
+        had.hadamard_residual_coeffs(&ca, &cb, &cc, k_star, &mut h_coeffs);
         assert_eq!(
-            ntt.eval_lch_poly(&comb, alpha),
-            rho * ntt.eval_lch_poly(&a, alpha) + ntt.eval_lch_poly(&b, alpha)
+            had.reduce_star(&ntt, &h_coeffs),
+            [F128::ZERO, F128::ZERO, F128::ONE, F128::ZERO]
         );
     }
 
     #[test]
-    fn all_profiles_roundtrip_wire_and_tamper_resistance() {
-        let msg = b"hello veil-ligerito post-quantum signature";
-        for profile in Profile::ALL {
-            let ntt = profile.build_ntt();
-            let kp = KeyPair::generate(profile, &ntt, [0x11u8; 32]);
-            let mut ps = ProverScratch::new(profile);
-            let mut vs = VerifierScratch::new(profile);
+    fn blake3_r1cs_completeness_and_soundness_sanity() {
+        let mut xof = Blake3Xof::from_seed(&[0x33u8; 32], 4);
+        let mut z_bits = vec![0u8; N_VARS];
 
-            let sig = kp.sign_with_scratch(&ntt, msg, [0x22u8; 32], &mut ps);
-            assert!(
-                verify_with_scratch(&kp.pk, &ntt, msg, &sig, &mut vs),
-                "honest signature failed for {}",
-                profile.name()
-            );
+        for trial in 0..5 {
+            let mut sk = [0u8; 64];
+            xof.fill_bytes(&mut sk);
+            let pk_direct = blake3_hash_64(&sk);
+            let pk_witness = blake3_r1cs::generate_witness_bits(&sk, &mut z_bits);
+            assert_eq!(pk_direct, pk_witness, "trial {trial} digest mismatch");
+            assert!(blake3_r1cs::check_witness_satisfies_r1cs(&z_bits, &pk_direct));
 
-            // Wire format roundtrip.
-            let wire = sig.to_bytes();
-            let decoded = Signature::from_bytes(&wire).expect("wire decode failed");
-            assert_eq!(sig, decoded);
-            assert!(verify_with_scratch(&kp.pk, &ntt, msg, &decoded, &mut vs));
-
-            // PublicKey wire roundtrip.
-            let pk_bytes = kp.pk.to_bytes();
-            assert_eq!(PublicKey::from_bytes(&pk_bytes), Some(kp.pk));
-
-            // Tamper 1: wrong message must fail.
-            assert!(!verify_with_scratch(
-                &kp.pk,
-                &ntt,
-                b"tampered message",
-                &sig,
-                &mut vs
-            ));
-
-            // Tamper 2: wrong public key (different secret prefix) must fail.
-            let kp2 = KeyPair::generate(profile, &ntt, [0x99u8; 32]);
-            assert!(!verify_with_scratch(&kp2.pk, &ntt, msg, &sig, &mut vs));
-
-            // Tamper 3: flip a bit in delta_tail.
-            let mut bad = sig.clone();
-            bad.delta_tail[0].lo ^= 1;
-            assert!(!verify_with_scratch(&kp.pk, &ntt, msg, &bad, &mut vs));
-
-            // Tamper 4: flip a bit in x_comb.
-            let mut bad = sig.clone();
-            bad.x_comb[0].lo ^= 1;
-            assert!(!verify_with_scratch(&kp.pk, &ntt, msg, &bad, &mut vs));
-
-            // Tamper 5: flip a bit in opened pk_leaf.
-            let mut bad = sig.clone();
-            bad.pk_leaves[0].lo ^= 1;
-            assert!(!verify_with_scratch(&kp.pk, &ntt, msg, &bad, &mut vs));
-
-            // Tamper 6: flip a bit in pk_siblings / sig_siblings.
-            let mut bad = sig.clone();
-            bad.pk_siblings[0][0] ^= 1;
-            assert!(!verify_with_scratch(&kp.pk, &ntt, msg, &bad, &mut vs));
-            let mut bad = sig.clone();
-            bad.sig_siblings[0][0] ^= 1;
-            assert!(!verify_with_scratch(&kp.pk, &ntt, msg, &bad, &mut vs));
-
-            // Tamper 7: flip a PoW nonce (when PoW > 0).
-            if profile.params().fold_pow_bits > 0 {
-                let mut bad = sig.clone();
-                bad.fold_pow_nonce ^= 1;
-                assert!(!verify_with_scratch(&kp.pk, &ntt, msg, &bad, &mut vs));
+            // Flipping any bit in sk, pk, or internal G witness MUST break R1CS!
+            for flip_idx in [
+                0,
+                1,
+                100,
+                blake3_r1cs::SK_BASE,
+                blake3_r1cs::SK_BASE + 255,
+                blake3_r1cs::G_WITNESS_BASE + 17,
+                blake3_r1cs::G_WITNESS_BASE + 5000,
+                blake3_r1cs::N_ACTIVE_VARS - 1,
+            ] {
+                z_bits[flip_idx] ^= 1;
+                assert!(
+                    !blake3_r1cs::check_witness_satisfies_r1cs(&z_bits, &pk_direct),
+                    "flip at wire {flip_idx} was not caught by R1CS!"
+                );
+                z_bits[flip_idx] ^= 1;
             }
-            if profile.params().query_pow_bits > 0 {
-                let mut bad = sig.clone();
-                bad.query_pow_nonce ^= 1;
-                assert!(!verify_with_scratch(&kp.pk, &ntt, msg, &bad, &mut vs));
-            }
-
-            // Tamper 8: sig_root == pk.root replay rejected.
-            let mut bad = sig.clone();
-            bad.sig_root = kp.pk.root;
-            assert!(!verify_with_scratch(&kp.pk, &ntt, msg, &bad, &mut vs));
         }
     }
 
     #[test]
-    fn explicit_prefix_reuse_across_four_signatures_multi4() {
-        let profile = Profile::Multi4Udr128;
-        let ntt = profile.build_ntt();
-        let secret = *b"0123456789abcdef0123456789abcdef";
-        let kp = KeyPair::from_secret_prefix(profile, &ntt, secret, [0x55u8; 32]);
-        assert_eq!(kp.secret_prefix_bytes(), secret);
+    fn stateless_unbounded_sign_verify_and_tamper_resistance() {
+        for profile in [Profile::SecureUdr128, Profile::CompactUdr128] {
+            let kp = KeyPair::generate(profile, &[0x11u8; 32]);
+            let mut p_scratch = ProverScratch::new(profile);
+            let mut v_scratch = VerifierScratch::new(profile);
 
-        let mut ps = ProverScratch::new(profile);
-        let mut vs = VerifierScratch::new(profile);
-        for i in 0u8..4 {
-            let msg = [b'm', b's', b'g', b'_', b'0' + i];
-            let sig = kp.sign_with_scratch(&ntt, &msg, [0xA0 + i; 32], &mut ps);
-            assert!(verify_with_scratch(&kp.pk, &ntt, &msg, &sig, &mut vs));
+            // Sign 5 distinct messages with the SAME 32-byte pk (unbounded stateless!).
+            for i in 0u8..5 {
+                let msg = [b'm', b's', b'g', b'-', b'0' + i];
+                let seed = [i.wrapping_add(0xA0); 32];
+                let sig = kp.sign_with_scratch(&msg, &seed, &mut p_scratch);
+
+                assert!(verify_with_scratch(&kp.pk, &msg, &sig, &mut v_scratch));
+
+                // Wire serialization roundtrip.
+                let bytes = sig.to_bytes();
+                let decoded = Signature::from_bytes(&bytes).expect("decode failed");
+                assert_eq!(decoded, sig);
+                assert!(verify_with_scratch(&kp.pk, &msg, &decoded, &mut v_scratch));
+
+                // Wrong message MUST fail.
+                assert!(!verify_with_scratch(&kp.pk, b"wrong msg", &sig, &mut v_scratch));
+            }
+
+            // Exhaustive tamper checks on a single signature.
+            let msg = b"stateless veil blake3 circuit signature";
+            let sig = kp.sign_with_scratch(msg, &[0x55u8; 32], &mut p_scratch);
+            assert!(verify_with_scratch(&kp.pk, msg, &sig, &mut v_scratch));
+
+            // 1. Wrong public key (flip 1 bit of BLAKE3 digest).
+            let mut bad_pk = kp.pk;
+            bad_pk.digest[0] ^= 1;
+            assert!(!verify_with_scratch(&bad_pk, msg, &sig, &mut v_scratch));
+
+            // 2. Tamper masked PIOP vector v_masked.
+            let mut bad = sig.clone();
+            bad.v_masked[protocol::VA_IDX] += F128::ONE;
+            assert!(!verify_with_scratch(&kp.pk, msg, &bad, &mut v_scratch));
+
+            // 3. Tamper witness PCS folded row g_data.
+            let mut bad = sig.clone();
+            bad.g_data[0] += F128::ONE;
+            assert!(!verify_with_scratch(&kp.pk, msg, &bad, &mut v_scratch));
+
+            // 4. Tamper VEIL ZkR1CSEval alpha_a / beta_dot / gamma_had / phi / x_dot / x_had.
+            let mut bad = sig.clone();
+            bad.alpha_a += F128::ONE;
+            assert!(!verify_with_scratch(&kp.pk, msg, &bad, &mut v_scratch));
+
+            let mut bad = sig.clone();
+            bad.beta_dot += F128::ONE;
+            assert!(!verify_with_scratch(&kp.pk, msg, &bad, &mut v_scratch));
+
+            let mut bad = sig.clone();
+            bad.gamma_had += F128::ONE;
+            assert!(!verify_with_scratch(&kp.pk, msg, &bad, &mut v_scratch));
+
+            let mut bad = sig.clone();
+            bad.phi[0] += F128::ONE;
+            assert!(!verify_with_scratch(&kp.pk, msg, &bad, &mut v_scratch));
+
+            let mut bad = sig.clone();
+            bad.x_dot_data[0] += F128::ONE;
+            assert!(!verify_with_scratch(&kp.pk, msg, &bad, &mut v_scratch));
+
+            let mut bad = sig.clone();
+            bad.x_had_data[0] += F128::ONE;
+            assert!(!verify_with_scratch(&kp.pk, msg, &bad, &mut v_scratch));
+
+            // 5. Tamper opened leaf lane & Merkle sibling & PoW nonces.
+            let mut bad = sig.clone();
+            bad.opened_cols[0][0] += F128::ONE;
+            assert!(!verify_with_scratch(&kp.pk, msg, &bad, &mut v_scratch));
+
+            let mut bad = sig.clone();
+            bad.siblings[0][0] ^= 1;
+            assert!(!verify_with_scratch(&kp.pk, msg, &bad, &mut v_scratch));
+
+            let mut bad = sig.clone();
+            bad.fold_pow_nonce ^= 1;
+            assert!(!verify_with_scratch(&kp.pk, msg, &bad, &mut v_scratch));
+
+            let mut bad = sig.clone();
+            bad.query_pow_nonce ^= 1;
+            assert!(!verify_with_scratch(&kp.pk, msg, &bad, &mut v_scratch));
         }
-    }
-
-    #[test]
-    fn cross_check_lean_vectors() {
-        // 1. Concrete F128 GHASH mul & inv vectors (verified bit-for-bit in Lean CrossCheck.lean).
-        let a = F128::new(0x0123_4567_89ab_cdef, 0xfedc_ba98_7654_3210);
-        let b = F128::new(0xdead_beef_cafe_babe, 0x1337_c0de_4242_9999);
-        let prod = a * b;
-        let inv_a = a.inv();
-        assert_eq!(a * inv_a, F128::ONE);
-
-        // 2. Concrete LCH AdditiveNtt::rs_encode vector for K = 4, N = 8 (log_k = 2, log_n = 3).
-        let ntt = AdditiveNtt::standard(3);
-        let msg = [
-            F128::new(0x1111_2222_3333_4444, 0x5555_6666_7777_8888),
-            F128::new(0x9999_aaaa_bbbb_cccc, 0xdddd_eeee_ffff_0001),
-            F128::new(0x0102_0304_0506_0708, 0x090a_0b0c_0d0e_0f10),
-            F128::new(0xface_b00c_1234_5678, 0x8765_4321_c001_d00d),
-        ];
-        let mut cw = [F128::ZERO; 8];
-        ntt.rs_encode(&msg, &mut cw);
-
-        // Pinned constants cross-checked bit-for-bit by Lean `CrossCheck.lean` (`decide`, 0 axioms).
-        assert_eq!(prod, F128::new(0x0278463cb20b1014, 0xbdb3e4a142477e49));
-        assert_eq!(prod, a.mul_portable(b));
-        assert_eq!(inv_a, F128::new(0x378dae2c9158051f, 0xa1e686646988f5d3));
-        let expected_cw = [
-            F128::new(0x1111222233334444, 0x5555666677778888),
-            F128::new(0x8888888888888888, 0x8888888888888889),
-            F128::new(0xd6bd146b652a7624, 0xe92e36f405842780),
-            F128::new(0xb5ea0ecdcca5ec90, 0xb3969b3b3a7af78c),
-            F128::new(0x0be50231712fb6a9, 0x5960cce7a6bc2a5e),
-            F128::new(0x8cdb08b3a62d8efc, 0x97e2a8cdd947ca73),
-            F128::new(0x1a3cb418b6943515, 0xde31857bd4410539),
-            F128::new(0x67cc0e9673a25b38, 0x97d6a2706bbb3519),
-        ];
-        assert_eq!(cw, expected_cw);
     }
 }

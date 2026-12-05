@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>VEIL-Ligerito — Zero-Knowledge Prefix-Reveal Signatures (WASM)</title>
+<title>VEIL-Ligerito — Stateless Unconditionally-ZK BLAKE3-Preimage Signatures (WASM)</title>
 <style>
   :root {
     --bg: #0b0e14;
@@ -229,23 +229,22 @@
 <div class="wrap">
   <header>
     <div>
-      <h1><span>VEIL-Ligerito</span> Zero-Knowledge Prefix-Reveal</h1>
-      <p class="subtitle">Bare-metal GF(2<sup>128</sup>) LCH Additive NTT + BLAKE3 Merkle + VEIL ZK (ePrint 2026/683) compiled to embedded WebAssembly</p>
+      <h1><span>VEIL-Ligerito</span> Stateless BLAKE3-Preimage ZK Signatures</h1>
+      <p class="subtitle">14,592-constraint BLAKE3 R1CS + GF(2<sup>128</sup>) LCH Additive NTT + full VEIL unconditional ZK compiler (ePrint 2026/683) in embedded WebAssembly</p>
     </div>
     <div class="pill" id="wasmStatus">Loading WASM...</div>
   </header>
 
   <div class="card" style="margin-bottom: 16px;">
-    <h2>Parameter Profile <span class="step-tag">128-bit Post-Quantum Security</span></h2>
-    <div style="display:grid; grid-template-columns: minmax(220px, 1fr) 2fr; gap: 14px; align-items: start;">
+    <h2>Circuit &amp; Parameter Profile <span class="step-tag">128-bit Proven UDR &bull; &infin; Stateless Uses</span></h2>
+    <div style="display:grid; grid-template-columns: minmax(240px, 1fr) 2fr; gap: 14px; align-items: start;">
       <div>
         <label for="profileSelect">Select Profile</label>
         <select id="profileSelect">
-          <option value="1" selected>FastUdr128 — Zero Query PoW (~47 KiB, fastest in browser)</option>
-          <option value="0">Udr128 — Unconditional UDR (~32 KiB, Lean-verified default)</option>
-          <option value="2">Slim128 — Johnson-OOD Compact (~16 KiB, smallest proof)</option>
-          <option value="3">Multi4Udr128 — 4-Use Reusable PK (~59 KiB, 4x ZK budget)</option>
+          <option value="0" selected>SecureUdr128 — 16b Query PoW (~95.5 KiB, fastest)</option>
+          <option value="1">CompactUdr128 — 20b Query PoW (~92.9 KiB, compact)</option>
         </select>
+        <p class="note">Both profiles prove the full 7-round, 56-G BLAKE3 compression circuit (<code>pk = BLAKE3(sk)</code>) under proven Unique-Decoding-Radius soundness (zero conjectures) with exact 0-leakage unconditional VEIL ZK.</p>
       </div>
       <div class="stats" id="paramStats" style="margin-top: 0;"></div>
     </div>
@@ -254,38 +253,37 @@
   <div class="grid">
     <!-- KEYGEN -->
     <div class="card">
-      <h2>1. KeyGen — Commit Preimage <span class="step-tag">pk = Commit(s ‖ p_pk)</span></h2>
-      <label for="secretInput">Secret Prefix (text or 64-char hex, 256-bit secret s)</label>
-      <input id="secretInput" type="text" placeholder="Leave blank for CSPRNG secret or type any passphrase">
+      <h2>1. KeyGen — Standard BLAKE3 Digest <span class="step-tag">pk = BLAKE3(sk)</span></h2>
+      <label for="secretInput">Secret Preimage sk (text or 128-char hex, 512-bit preimage)</label>
+      <input id="secretInput" type="text" placeholder="Leave blank for CSPRNG 64-byte secret or type any passphrase">
       <div class="row">
         <button class="primary" id="btnKeygen">Generate KeyPair</button>
-        <button id="btnRandSecret">Random 256-bit Hex</button>
+        <button id="btnRandSecret">Random 512-bit Hex</button>
       </div>
-      <label>Active 256-bit Secret Prefix s (kept private!)</label>
+      <label>Active 512-bit Secret Preimage sk (kept private!)</label>
       <div class="mono-box" id="secretHex">—</div>
-      <label>33-byte Public Key (profile ‖ BLAKE3 Merkle Root)</label>
+      <label>33-byte Public Key (profile ‖ standard 32-byte BLAKE3(sk))</label>
       <div class="mono-box" id="pkHex">—</div>
       <div class="stats">
         <div class="stat"><div class="k">KeyGen Time</div><div class="v" id="kgTime">—</div></div>
-        <div class="stat"><div class="k">ZK Uses Left</div><div class="v" id="zkBudget">—</div></div>
+        <div class="stat"><div class="k">Signatures Signed</div><div class="v" id="sigCount" style="color:var(--ok)">0 (&infin; ZK)</div></div>
         <div class="stat"><div class="k">PK Size</div><div class="v">33 B</div></div>
       </div>
     </div>
 
     <!-- SIGN -->
     <div class="card">
-      <h2>2. Sign — ZK Prefix-Reveal Proof <span class="step-tag">s_rev = s_pk</span></h2>
+      <h2>2. Sign — Unconditionally-ZK Circuit Proof <span class="step-tag">&exist; sk: BLAKE3(sk) = pk</span></h2>
       <label for="msgInput">Message to Sign (bound via BLAKE3 Fiat-Shamir)</label>
-      <textarea id="msgInput">Transfer 42 tokens — authenticated solely by VEIL-ZK Ligerito + BLAKE3</textarea>
+      <textarea id="msgInput">Transfer 42 tokens — proven by 14,592-constraint BLAKE3 R1CS + full VEIL unconditional ZK</textarea>
       <div class="row">
         <button class="primary" id="btnSign">Sign &amp; Generate ZK Proof</button>
         <button id="btnCopySig">Copy Signature (Base64)</button>
       </div>
-      <div id="reuseWarn"></div>
       <div class="stats">
         <div class="stat"><div class="k">Sign Time</div><div class="v" id="signTime">—</div></div>
         <div class="stat"><div class="k">Proof Size</div><div class="v" id="proofSize">—</div></div>
-        <div class="stat"><div class="k">Opened Leaves</div><div class="v" id="leafCount">—</div></div>
+        <div class="stat"><div class="k">Opened Queries</div><div class="v" id="leafCount">—</div></div>
       </div>
       <div class="bar" id="sizeBar"></div>
       <div class="legend" id="sizeLegend"></div>
@@ -297,7 +295,7 @@
     <h2>3. Independent Verifier &amp; Adversarial Tamper Lab <span class="step-tag">Zero-Alloc Verify</span></h2>
     <div style="display:grid; grid-template-columns: 1fr 1fr; gap: 14px;">
       <div>
-        <label for="verifyPk">Public Key (66 hex chars)</label>
+        <label for="verifyPk">Public Key (66 hex chars: profile ‖ BLAKE3(sk))</label>
         <input id="verifyPk" type="text" placeholder="33-byte hex public key">
         <label for="verifyMsg">Message</label>
         <textarea id="verifyMsg"></textarea>
@@ -311,9 +309,10 @@
       <button class="primary" id="btnVerify">Verify Signature</button>
       <button id="btnRestore">Restore Honest Proof</button>
       <button class="danger" id="btnTamperMsg">Tamper Message</button>
-      <button class="danger" id="btnTamperPk">Tamper PK</button>
-      <button class="danger" id="btnTamperDelta">Flip Δ'_tail Bit</button>
-      <button class="danger" id="btnTamperX">Flip x' Bit</button>
+      <button class="danger" id="btnTamperPk">Tamper PK Digest</button>
+      <button class="danger" id="btnTamperPiop">Flip Masked PIOP (v')</button>
+      <button class="danger" id="btnTamperWitness">Flip Witness Fold (g)</button>
+      <button class="danger" id="btnTamperPhi">Flip VEIL &Phi; (Hadamard)</button>
       <button class="danger" id="btnTamperMerkle">Flip Merkle Sibling</button>
     </div>
     <div style="display:flex; align-items:center; gap:14px; flex-wrap:wrap;">
@@ -325,9 +324,9 @@
   <!-- BENCHMARK -->
   <div class="card">
     <h2>4. In-Browser Single-Core WASM Benchmark <span class="step-tag">Live Measurement</span></h2>
-    <p class="note" style="margin-top:0;">Runs warm-up + timed KeyGen, Sign, and Verify across all four 128-bit profiles on a single JS/WASM thread right on this device.</p>
+    <p class="note" style="margin-top:0;">Runs warm-up + timed KeyGen, Sign (full BLAKE3 R1CS + Zerocheck + Lincheck + VEIL ZkMultilinearPCS + ZkR1CSEval), and Verify on a single JS/WASM thread right on this device.</p>
     <div class="row">
-      <button class="primary" id="btnBench">Run All-Profile WASM Benchmark</button>
+      <button class="primary" id="btnBench">Run Single-Core WASM Benchmark</button>
     </div>
     <div id="benchOut"></div>
   </div>
@@ -338,10 +337,8 @@
 const WASM_B64 = "__WASM_BASE64__";
 
 const PROFILES = {
-  0: { name: "Udr128",       P: 2, K: 128, k: 126, N: 2048, q: 123, ood: 0, fpow: 12, qpow: 16, uses: 1, regime: "UDR (Lean-verified)" },
-  1: { name: "FastUdr128",   P: 2, K: 256, k: 254, N: 4096, q: 141, ood: 0, fpow: 13, qpow: 0,  uses: 1, regime: "UDR (0 query PoW)" },
-  2: { name: "Slim128",      P: 2, K: 64,  k: 62,  N: 1024, q: 60,  ood: 2, fpow: 14, qpow: 17, uses: 1, regime: "Johnson-OOD" },
-  3: { name: "Multi4Udr128", P: 2, K: 512, k: 510, N: 8192, q: 123, ood: 0, fpow: 14, qpow: 16, uses: 4, regime: "UDR (4-use PK)" },
+  0: { name: "SecureUdr128",  N: 8192, k: 144, q: 139, fpow: 14, qpow: 16, regime: "Proven UDR (128b)" },
+  1: { name: "CompactUdr128", N: 8192, k: 136, q: 134, fpow: 14, qpow: 20, regime: "Proven UDR (128b)" },
 };
 
 let wasm = null;
@@ -349,7 +346,7 @@ let mem = null;
 let currentPkBytes = null;
 let currentSigBytes = null;
 let currentMsgText = "";
-let usesRemaining = 0;
+let signedCount = 0;
 
 function b64ToBytes(b64) {
   const bin = atob(b64);
@@ -359,7 +356,10 @@ function b64ToBytes(b64) {
 }
 function bytesToB64(bytes) {
   let s = "";
-  for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    s += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
   return btoa(s);
 }
 function bytesToHex(bytes) {
@@ -388,41 +388,38 @@ function renderParams(pid) {
   const p = PROFILES[pid];
   const el = document.getElementById("paramStats");
   el.innerHTML = `
-    <div class="stat"><div class="k">Regime</div><div class="v" style="font-size:0.82rem">${p.regime}</div></div>
-    <div class="stat"><div class="k">Code [N, K]</div><div class="v">[${p.N}, ${p.K}]</div></div>
-    <div class="stat"><div class="k">VEIL k-ZK Pad</div><div class="v">k = ${p.k}</div></div>
-    <div class="stat"><div class="k">Queries (+OOD)</div><div class="v">${p.q}${p.ood ? " (+" + p.ood + ")" : ""}</div></div>
-    <div class="stat"><div class="k">PoW (Fold/Q)</div><div class="v">${p.fpow}b / ${p.qpow}b</div></div>
-    <div class="stat"><div class="k">ZK Check</div><div class="v" style="color:var(--ok)">${p.uses*(p.q+p.ood)} &le; ${p.k}</div></div>
+    <div class="stat"><div class="k">BLAKE3 R1CS</div><div class="v" style="font-size:0.86rem">14,592 rows</div></div>
+    <div class="stat"><div class="k">Witness Matrix</div><div class="v">16 &times; 1024 (+1)</div></div>
+    <div class="stat"><div class="k">VEIL Inner R1CS</div><div class="v">s=92, m'=2</div></div>
+    <div class="stat"><div class="k">Domain / Pad</div><div class="v">N=${p.N}, k=${p.k}</div></div>
+    <div class="stat"><div class="k">Queries / PoW</div><div class="v">${p.q} / ${p.fpow}b+${p.qpow}b</div></div>
+    <div class="stat"><div class="k">ZK Guarantee</div><div class="v" style="color:var(--ok)">Unconditional (&infin;)</div></div>
   `;
 }
 
 async function resolveSecretBytes() {
   const raw = document.getElementById("secretInput").value.trim();
-  if (!raw) return randBytes(32);
+  if (!raw) return randBytes(64);
   const asHex = hexToBytes(raw);
-  if (asHex && asHex.length === 32) return asHex;
-  // Derive deterministic 256-bit secret from arbitrary passphrase via WebCrypto SHA-256 (or simple fold fallback).
+  if (asHex && asHex.length === 64) return asHex;
   const enc = new TextEncoder().encode(raw);
   if (crypto && crypto.subtle) {
-    const digest = await crypto.subtle.digest("SHA-256", enc);
-    return new Uint8Array(digest);
+    const d1 = new Uint8Array(await crypto.subtle.digest("SHA-512", enc));
+    return d1;
   }
-  const out = new Uint8Array(32);
-  for (let i = 0; i < enc.length; i++) out[i % 32] ^= enc[i];
+  const out = new Uint8Array(64);
+  for (let i = 0; i < enc.length; i++) out[i % 64] ^= enc[i];
   return out;
 }
 
-function doKeygen(pid, secretBytes, padSeed) {
-  const pSec = writeWasm(secretBytes);
-  const pPad = writeWasm(padSeed);
+function doKeygen(pid, secret64) {
+  const pSec = writeWasm(secret64);
   const pPk = wasm.wasm_alloc(33);
   const t0 = performance.now();
-  const rc = wasm.wasm_keygen(pid, pSec, pPad, pPk);
+  const rc = wasm.wasm_keygen(pid, pSec, pPk);
   const dt = performance.now() - t0;
   const pk = new Uint8Array(mem.buffer, pPk, 33).slice();
-  wasm.wasm_dealloc(pSec, 32);
-  wasm.wasm_dealloc(pPad, 32);
+  wasm.wasm_dealloc(pSec, 64);
   wasm.wasm_dealloc(pPk, 33);
   if (rc !== 0) throw new Error("keygen failed");
   return { pk, dt };
@@ -468,27 +465,26 @@ function getBreakdown(sigBytes) {
   wasm.wasm_dealloc(pOut, 32);
   if (rc !== 0) return null;
   return {
-    total: vals[0], header: vals[1], ood: vals[2], delta: vals[3],
-    x: vals[4], leaves: vals[5], pkMk: vals[6], sigMk: vals[7]
+    total: vals[0], headerPiop: vals[1], witPcs: vals[2], veilR1cs: vals[3],
+    leaves: vals[4], merkle: vals[5], uniqueQ: vals[6], merkleHashes: vals[7]
   };
 }
 
 function renderBreakdown(bd) {
   const segs = [
-    { name: "Header+OOD", val: bd.header + bd.ood, color: "#94a3b8" },
-    { name: "Δ'_tail",    val: bd.delta,           color: "#5eead4" },
-    { name: "x'",         val: bd.x,               color: "#60a5fa" },
-    { name: "PK leaves",  val: bd.leaves,          color: "#fbbf24" },
-    { name: "PK Merkle",  val: bd.pkMk,            color: "#a78bfa" },
-    { name: "Sig Merkle", val: bd.sigMk,           color: "#f472b6" },
+    { name: "Header+PIOP (v')", val: bd.headerPiop, color: "#94a3b8" },
+    { name: "Witness PCS (g)",  val: bd.witPcs,     color: "#5eead4" },
+    { name: "VEIL R1CS (x',Φ)", val: bd.veilR1cs,   color: "#60a5fa" },
+    { name: "Opened leaves",    val: bd.leaves,     color: "#fbbf24" },
+    { name: "Merkle siblings",  val: bd.merkle,     color: "#a78bfa" },
   ];
   document.getElementById("sizeBar").innerHTML = segs
-    .map(s => `<div style="width:${(100 * s.val / bd.total).toFixed(2)}%;background:${s.color}" title="${s.name}: ${s.val} B"></div>`)
+    .map(s => `<div style="width:${(100 * s.val / bd.total).toFixed(2)}%;background:${s.color}" title="${s.name}: ${s.val.toLocaleString()} B"></div>`)
     .join("");
   document.getElementById("sizeLegend").innerHTML = segs
-    .map(s => `<span><i class="dot" style="background:${s.color}"></i>${s.name}: ${s.val} B</span>`)
+    .map(s => `<span><i class="dot" style="background:${s.color}"></i>${s.name}: ${(s.val / 1024).toFixed(1)} KiB</span>`)
     .join("");
-  document.getElementById("leafCount").textContent = (bd.leaves / 16).toString();
+  document.getElementById("leafCount").textContent = `${bd.uniqueQ} (${bd.merkleHashes} hashes)`;
 }
 
 function runVerifyUI() {
@@ -509,11 +505,11 @@ function runVerifyUI() {
   }
   const res = doVerify(pk, msg, sig);
   if (res.ok) {
-    badge.innerHTML = `<span class="badge ok">VALID PROOF — PREFIX MATCH VERIFIED</span>`;
+    badge.innerHTML = `<span class="badge ok">VALID PROOF — BLAKE3 PREIMAGE KNOWLEDGE VERIFIED</span>`;
   } else {
     badge.innerHTML = `<span class="badge bad">INVALID / REJECTED (code ${res.rc})</span>`;
   }
-  note.textContent = `Verified in ${res.dt.toFixed(2)} ms (${sig.length.toLocaleString()} bytes)`;
+  note.textContent = `Verified in ${res.dt.toFixed(2)} ms (${(sig.length / 1024).toFixed(2)} KiB)`;
 }
 
 async function init() {
@@ -536,21 +532,19 @@ async function init() {
   });
 
   document.getElementById("btnRandSecret").addEventListener("click", () => {
-    document.getElementById("secretInput").value = bytesToHex(randBytes(32));
+    document.getElementById("secretInput").value = bytesToHex(randBytes(64));
   });
 
   document.getElementById("btnKeygen").addEventListener("click", async () => {
     const id = parseInt(document.getElementById("profileSelect").value, 10);
     const sec = await resolveSecretBytes();
-    const padSeed = randBytes(32);
-    const { pk, dt } = doKeygen(id, sec, padSeed);
+    const { pk, dt } = doKeygen(id, sec);
     currentPkBytes = pk;
-    usesRemaining = PROFILES[id].uses;
+    signedCount = 0;
     document.getElementById("secretHex").textContent = bytesToHex(sec);
     document.getElementById("pkHex").textContent = bytesToHex(pk);
-    document.getElementById("kgTime").textContent = `${dt.toFixed(2)} ms`;
-    document.getElementById("zkBudget").textContent = `${usesRemaining} / ${PROFILES[id].uses}`;
-    document.getElementById("reuseWarn").innerHTML = "";
+    document.getElementById("kgTime").textContent = `${dt.toFixed(3)} ms`;
+    document.getElementById("sigCount").textContent = `0 (∞ ZK)`;
     document.getElementById("verifyPk").value = bytesToHex(pk);
   });
 
@@ -564,19 +558,10 @@ async function init() {
     const { sig, dt } = doSign(msgBytes, randBytes(32));
     currentSigBytes = sig;
     currentMsgText = msgText;
-
-    const pid = currentPkBytes[0];
-    usesRemaining--;
-    document.getElementById("zkBudget").textContent = `${Math.max(0, usesRemaining)} / ${PROFILES[pid].uses}`;
-    if (usesRemaining < 0) {
-      document.getElementById("reuseWarn").innerHTML =
-        `<div class="badge warn">Notice: Exceeded ${PROFILES[pid].uses}-use perfect-ZK budget for this keypair. Generate a fresh keypair (or select Multi4Udr128).</div>`;
-    } else {
-      document.getElementById("reuseWarn").innerHTML = "";
-    }
-
-    document.getElementById("signTime").textContent = `${dt.toFixed(2)} ms`;
-    document.getElementById("proofSize").textContent = `${(sig.length / 1024).toFixed(2)} KiB (${sig.length} B)`;
+    signedCount++;
+    document.getElementById("sigCount").textContent = `${signedCount} (∞ ZK)`;
+    document.getElementById("signTime").textContent = `${dt.toFixed(1)} ms`;
+    document.getElementById("proofSize").textContent = `${(sig.length / 1024).toFixed(2)} KiB (${sig.length.toLocaleString()} B)`;
 
     const bd = getBreakdown(sig);
     if (bd) renderBreakdown(bd);
@@ -616,21 +601,30 @@ async function init() {
     runVerifyUI();
   });
 
-  document.getElementById("btnTamperDelta").addEventListener("click", () => {
+  document.getElementById("btnTamperPiop").addEventListener("click", () => {
     if (!currentSigBytes) return;
     const sig = currentSigBytes.slice();
-    const pid = sig[0];
-    const oodBytes = PROFILES[pid].ood * 3 * 16;
-    sig[55 + oodBytes] ^= 0x01;
+    // v_masked starts at byte offset 1 + 32 + 8 + 8 = 49.
+    sig[49] ^= 0x01;
     document.getElementById("verifySig").value = bytesToB64(sig);
     runVerifyUI();
   });
 
-  document.getElementById("btnTamperX").addEventListener("click", () => {
+  document.getElementById("btnTamperWitness").addEventListener("click", () => {
     if (!currentSigBytes) return;
     const sig = currentSigBytes.slice();
-    const pid = sig[0];
-    const off = 55 + (PROFILES[pid].ood * 3 + PROFILES[pid].k) * 16;
+    // g_data starts at byte offset 49 + (92 + 6) * 16 = 1617.
+    sig[1617] ^= 0x01;
+    document.getElementById("verifySig").value = bytesToB64(sig);
+    runVerifyUI();
+  });
+
+  document.getElementById("btnTamperPhi").addEventListener("click", () => {
+    if (!currentSigBytes) return;
+    const sig = currentSigBytes.slice();
+    const kPad = PROFILES[sig[0]].k;
+    // phi starts after g_data(1024), g_pad(k), x_dot_data(100), x_dot_pad(k), x_had_data(4), x_had_pad(k).
+    const off = 1617 + (1024 + kPad + 100 + kPad + 4 + kPad) * 16;
     sig[off] ^= 0x01;
     document.getElementById("verifySig").value = bytesToB64(sig);
     runVerifyUI();
@@ -646,22 +640,21 @@ async function init() {
 
   document.getElementById("btnBench").addEventListener("click", () => {
     const out = document.getElementById("benchOut");
-    out.innerHTML = `<p class="note">Benchmarking all 4 profiles in single-threaded WASM...</p>`;
+    out.innerHTML = `<p class="note">Benchmarking both 128-bit UDR circuit profiles in single-threaded WASM...</p>`;
     setTimeout(() => {
-      const msg = new TextEncoder().encode("VEIL-Ligerito WASM browser benchmark");
+      const msg = new TextEncoder().encode("VEIL-Ligerito v2 BLAKE3 R1CS WASM benchmark");
       let rows = "";
-      for (const pid of [0, 1, 2, 3]) {
+      for (const pid of [0, 1]) {
         wasm.wasm_init_profile(pid);
-        // Warm-up
-        const w0 = doKeygen(pid, randBytes(32), randBytes(32));
+        const w0 = doKeygen(pid, randBytes(64));
         const s0 = doSign(msg, randBytes(32));
         const v0 = doVerify(w0.pk, msg, s0.sig);
         if (!v0.ok) throw new Error("self-check failed for " + PROFILES[pid].name);
 
-        const N = 5;
+        const N = 3;
         let kgSum = 0, signSum = 0, verSum = 0, lastLen = 0;
         for (let i = 0; i < N; i++) {
-          const kg = doKeygen(pid, randBytes(32), randBytes(32));
+          const kg = doKeygen(pid, randBytes(64));
           kgSum += kg.dt;
           const sg = doSign(msg, randBytes(32));
           signSum += sg.dt;
@@ -673,9 +666,9 @@ async function init() {
         rows += `<tr>
           <td>${PROFILES[pid].name}</td>
           <td>${PROFILES[pid].regime}</td>
-          <td>${(lastLen / 1024).toFixed(2)} KiB (${lastLen} B)</td>
-          <td>${(kgSum / N).toFixed(2)} ms</td>
-          <td>${(signSum / N).toFixed(2)} ms</td>
+          <td>${(lastLen / 1024).toFixed(2)} KiB (${lastLen.toLocaleString()} B)</td>
+          <td>${(kgSum / N).toFixed(3)} ms</td>
+          <td>${(signSum / N).toFixed(1)} ms</td>
           <td>${(verSum / N).toFixed(2)} ms</td>
         </tr>`;
       }
@@ -683,10 +676,8 @@ async function init() {
         <thead><tr><th>Profile</th><th>Regime</th><th>Proof Size</th><th>KeyGen (avg)</th><th>Sign (avg)</th><th>Verify (avg)</th></tr></thead>
         <tbody>${rows}</tbody>
       </table>`;
-      // Restore previously active keypair if any
       if (currentPkBytes) {
-        const prevPid = currentPkBytes[0];
-        wasm.wasm_init_profile(prevPid);
+        wasm.wasm_init_profile(currentPkBytes[0]);
       }
     }, 30);
   });

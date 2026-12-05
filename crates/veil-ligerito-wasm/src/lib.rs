@@ -1,4 +1,4 @@
-//! Minimal zero-dependency WebAssembly bindings for `veil-ligerito`.
+//! Minimal zero-dependency WebAssembly bindings for v2 stateless circuit-based `veil-ligerito`.
 //!
 //! Designed to be embedded directly as a base64 WASM blob inside a single standalone HTML file.
 
@@ -6,38 +6,33 @@ use std::cell::RefCell;
 use std::slice;
 
 use veil_ligerito::{
-    AdditiveNtt, KeyPair, Profile, ProverScratch, PublicKey, Signature, VerifierScratch,
-    verify_with_scratch,
+    KeyPair, Profile, ProverScratch, PublicKey, Signature, VerifierScratch, verify_with_scratch,
 };
 
 struct WasmState {
-    ntts: [Option<AdditiveNtt>; 4],
-    prover_scratches: [Option<ProverScratch>; 4],
-    verifier_scratches: [Option<VerifierScratch>; 4],
+    prover_scratches: [Option<ProverScratch>; 2],
+    verifier_scratches: [Option<VerifierScratch>; 2],
     active_kp: Option<KeyPair>,
 }
 
 impl WasmState {
     const fn new() -> Self {
         Self {
-            ntts: [None, None, None, None],
-            prover_scratches: [None, None, None, None],
-            verifier_scratches: [None, None, None, None],
+            prover_scratches: [None, None],
+            verifier_scratches: [None, None],
             active_kp: None,
         }
     }
 
     fn ensure_profile(&mut self, profile: Profile) {
         let idx = profile as usize;
-        if self.ntts[idx].is_none() {
-            self.ntts[idx] = Some(profile.build_ntt());
+        if self.prover_scratches[idx].is_none() {
             self.prover_scratches[idx] = Some(ProverScratch::new(profile));
             self.verifier_scratches[idx] = Some(VerifierScratch::new(profile));
         }
     }
 }
 
-// Single-threaded WASM global state.
 struct SyncCell(RefCell<WasmState>);
 unsafe impl Sync for SyncCell {}
 
@@ -60,39 +55,34 @@ pub unsafe extern "C" fn wasm_dealloc(ptr: *mut u8, len: usize) {
     }
 }
 
-/// Pre-initialize NTT tables and scratch buffers for `profile_id` (0..=3).
+/// Pre-initialize NTT / Hadamard tables and scratch buffers for `profile_id` (`0` or `1`).
 #[unsafe(no_mangle)]
 pub extern "C" fn wasm_init_profile(profile_id: u8) -> i32 {
-    let Some(profile) = Profile::from_id(profile_id) else {
+    let Some(profile) = Profile::from_u8(profile_id) else {
         return -1;
     };
     STATE.0.borrow_mut().ensure_profile(profile);
     0
 }
 
-/// Generate a keypair from a 32-byte `secret_prefix` and 32-byte `pad_seed`.
-/// Writes the 33-byte serialized `PublicKey` into `pk_out_ptr`.
+/// Generate a keypair from a 64-byte secret preimage `sk`.
+/// Computes `pk = profile || BLAKE3(sk)` and writes the 33-byte `PublicKey` to `pk_out_ptr`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wasm_keygen(
     profile_id: u8,
-    secret_ptr: *const u8,
-    pad_seed_ptr: *const u8,
+    secret64_ptr: *const u8,
     pk_out_ptr: *mut u8,
 ) -> i32 {
-    let Some(profile) = Profile::from_id(profile_id) else {
+    let Some(profile) = Profile::from_u8(profile_id) else {
         return -1;
     };
-    let secret: [u8; 32] = unsafe { slice::from_raw_parts(secret_ptr, 32) }
-        .try_into()
-        .unwrap();
-    let pad_seed: [u8; 32] = unsafe { slice::from_raw_parts(pad_seed_ptr, 32) }
+    let sk: [u8; 64] = unsafe { slice::from_raw_parts(secret64_ptr, 64) }
         .try_into()
         .unwrap();
 
     let mut st = STATE.0.borrow_mut();
     st.ensure_profile(profile);
-    let ntt = st.ntts[profile as usize].as_ref().unwrap();
-    let kp = KeyPair::from_secret_prefix(profile, ntt, secret, pad_seed);
+    let kp = KeyPair::from_secret(profile, sk);
     let pk_bytes = kp.pk.to_bytes();
     unsafe {
         slice::from_raw_parts_mut(pk_out_ptr, 33).copy_from_slice(&pk_bytes);
@@ -123,11 +113,10 @@ pub unsafe extern "C" fn wasm_sign(
     };
     let idx = kp.profile as usize;
     let kp_ptr: *const KeyPair = kp;
-    let ntt_ptr: *const AdditiveNtt = st.ntts[idx].as_ref().unwrap();
     let ps = st.prover_scratches[idx].as_mut().unwrap();
 
-    // SAFETY: `kp` and `ntt` are disjoint fields of `WasmState` from `prover_scratches`.
-    let sig = unsafe { (*kp_ptr).sign_with_scratch(&*ntt_ptr, msg, sign_seed, ps) };
+    // SAFETY: `active_kp` and `prover_scratches` are disjoint fields of `WasmState`.
+    let sig = unsafe { (*kp_ptr).sign_with_scratch(msg, &sign_seed, ps) };
     let bytes = sig.to_bytes().into_boxed_slice();
     let len = bytes.len();
     let ptr = Box::into_raw(bytes) as *mut u8;
@@ -158,16 +147,14 @@ pub unsafe extern "C" fn wasm_verify(
     let mut st = STATE.0.borrow_mut();
     st.ensure_profile(pk.profile);
     let idx = pk.profile as usize;
-    let ntt_ptr: *const AdditiveNtt = st.ntts[idx].as_ref().unwrap();
     let vs = st.verifier_scratches[idx].as_mut().unwrap();
 
-    // SAFETY: `ntts` and `verifier_scratches` are disjoint fields of `WasmState`.
-    let ok = unsafe { verify_with_scratch(&pk, &*ntt_ptr, msg, &sig, vs) };
+    let ok = verify_with_scratch(&pk, msg, &sig, vs);
     if ok { 1 } else { 0 }
 }
 
 /// Write 8 `u32` breakdown fields into `out_u32x8`:
-/// `[total, header, ood, delta_tail, x_comb, pk_leaves, pk_merkle, sig_merkle]`.
+/// `[total, header_piop, wit_pcs, veil_r1cs, opened_leaves, merkle_siblings, unique_queries, merkle_hashes]`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wasm_sig_breakdown(
     sig_ptr: *const u8,
@@ -181,12 +168,12 @@ pub unsafe extern "C" fn wasm_sig_breakdown(
     let bd = sig.size_breakdown();
     let out = unsafe { slice::from_raw_parts_mut(out_u32x8, 8) };
     out[0] = bd.total_bytes as u32;
-    out[1] = bd.header_bytes as u32;
-    out[2] = bd.ood_bytes as u32;
-    out[3] = bd.delta_tail_bytes as u32;
-    out[4] = bd.x_comb_bytes as u32;
-    out[5] = bd.pk_leaves_bytes as u32;
-    out[6] = bd.pk_merkle_bytes as u32;
-    out[7] = bd.sig_merkle_bytes as u32;
+    out[1] = bd.header_and_piop_bytes as u32;
+    out[2] = bd.witness_pcs_fold_bytes as u32;
+    out[3] = bd.veil_r1cs_fold_bytes as u32;
+    out[4] = bd.opened_leaves_bytes as u32;
+    out[5] = bd.merkle_siblings_bytes as u32;
+    out[6] = bd.unique_queries as u32;
+    out[7] = bd.merkle_hashes as u32;
     0
 }

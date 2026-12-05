@@ -9,6 +9,9 @@ import VeilLigerito.MerkleVerify
 import VeilLigerito.ConcreteFieldNtt
 import VeilLigerito.VerifierImpl
 import VeilLigerito.CrossCheck
+import VeilLigerito.Blake3AdderR1CS
+import VeilLigerito.VeilCompilerV2
+import VeilLigerito.ParametersV2
 
 /-!
 # VEIL-Ligerito Prefix-Reveal Signature Scheme — Top-Level Verified Summary
@@ -39,3 +42,10 @@ non-standard axioms.
 #print axioms VeilLigerito.CrossCheck.invRow1Head_certified
 #print axioms VeilLigerito.CrossCheck.rust_lean_lch_ntt_bit_identical
 #print axioms VeilLigerito.CrossCheck.merkle_verifyMulti_accepts_dedup
+#print axioms VeilLigerito.Blake3AdderR1CS.add32_r1cs_iff
+#print axioms VeilLigerito.VeilCompilerV2.veil_rst_bijection
+#print axioms VeilLigerito.VeilCompilerV2.shifted_zerocheck_identity
+#print axioms VeilLigerito.VeilCompilerV2.four_lane_reconstruction_iff
+#print axioms VeilLigerito.VeilCompilerV2.veil_v2_unbounded_multi_sig_zk
+#print axioms VeilLigerito.ParametersV2.secureUdr128_v2_verified
+#print axioms VeilLigerito.ParametersV2.compactUdr128_v2_verified

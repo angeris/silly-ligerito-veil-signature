@@ -248,6 +248,61 @@ pub fn compress8_cv(
     }
 }
 
+/// Hash one 24-lane leaf column (`24` `F128` elements = `384` bytes = `6` 64-byte BLAKE3 blocks)
+/// chained in a single domain-separated chunk (`counter = leaf_idx`).
+#[inline]
+pub fn hash_24lane_leaf(leaf_idx: u64, blocks: &[[u32; 16]; 6]) -> Hash {
+    let mut cv = BLAKE3_IV;
+    for b in 0..6usize {
+        let flags = if b == 0 {
+            FLAG_CHUNK_START
+        } else if b == 5 {
+            FLAG_CHUNK_END
+        } else {
+            0
+        };
+        let st = compress(&cv, &blocks[b], leaf_idx, 64, flags);
+        cv = [st[0], st[1], st[2], st[3], st[4], st[5], st[6], st[7]];
+    }
+    le_bytes_from_words_8(&cv)
+}
+
+/// Hash 8 consecutive 24-lane leaf columns (`6` 64-byte blocks each) in parallel using
+/// 8-way interleaved ARM64 NEON (or portable scalar fallback on WASM/x86).
+/// `blocks[b][lane]` is block `b ∈ 0..6` of `lane ∈ 0..8`.
+#[inline(always)]
+pub fn hash_24lane_leaves8(
+    blocks: &[[[u32; 16]; 8]; 6],
+    counters: &[u64; 8],
+    out: &mut [Hash; 8],
+) {
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    {
+        // SAFETY: compile-time cfg guarantees ARM64 NEON.
+        unsafe {
+            neon::hash_24lane_leaves8_neon(blocks, counters, out);
+        }
+    }
+    #[cfg(not(all(target_arch = "aarch64", target_feature = "neon")))]
+    {
+        for j in 0..8 {
+            let mut cv = BLAKE3_IV;
+            for b in 0..6usize {
+                let flags = if b == 0 {
+                    FLAG_CHUNK_START
+                } else if b == 5 {
+                    FLAG_CHUNK_END
+                } else {
+                    0
+                };
+                let st = compress(&cv, &blocks[b][j], counters[j], 64, flags);
+                cv = [st[0], st[1], st[2], st[3], st[4], st[5], st[6], st[7]];
+            }
+            out[j] = le_bytes_from_words_8(&cv);
+        }
+    }
+}
+
 /// 8-way PoW search: tests `base_nonce .. base_nonce + 8`, returning the first nonce
 /// whose `pow_hash_u64_be(state_cv, nonce) < target` (if any).
 #[inline(always)]
@@ -585,6 +640,135 @@ mod neon {
             for i in 0..8 {
                 cva[i] = veorq_u32(va[i], va[i + 8]);
                 cvb[i] = veorq_u32(vb[i], vb[i + 8]);
+            }
+
+            let lo_a = transpose4(cva[0], cva[1], cva[2], cva[3]);
+            let hi_a = transpose4(cva[4], cva[5], cva[6], cva[7]);
+            for j in 0..4 {
+                let p = out[j].as_mut_ptr() as *mut u32;
+                vst1q_u32(p, lo_a[j]);
+                vst1q_u32(p.add(4), hi_a[j]);
+            }
+
+            let lo_b = transpose4(cvb[0], cvb[1], cvb[2], cvb[3]);
+            let hi_b = transpose4(cvb[4], cvb[5], cvb[6], cvb[7]);
+            for j in 0..4 {
+                let p = out[4 + j].as_mut_ptr() as *mut u32;
+                vst1q_u32(p, lo_b[j]);
+                vst1q_u32(p.add(4), hi_b[j]);
+            }
+        }
+    }
+
+    /// 8-way interleaved NEON multi-block leaf hasher for 6 blocks (384 bytes = 24 F128 lanes).
+    /// Keeps all 8 intermediate chaining values live in NEON registers across all 6 compressions!
+    #[inline(always)]
+    pub unsafe fn hash_24lane_leaves8_neon(
+        blocks: &[[[u32; 16]; 8]; 6],
+        counters: &[u64; 8],
+        out: &mut [Hash; 8],
+    ) {
+        unsafe {
+            let tbl = vld1q_u8(ROT8_TABLE.as_ptr());
+
+            let ca_lo_arr = [
+                counters[0] as u32,
+                counters[1] as u32,
+                counters[2] as u32,
+                counters[3] as u32,
+            ];
+            let ca_hi_arr = [
+                (counters[0] >> 32) as u32,
+                (counters[1] >> 32) as u32,
+                (counters[2] >> 32) as u32,
+                (counters[3] >> 32) as u32,
+            ];
+            let cb_lo_arr = [
+                counters[4] as u32,
+                counters[5] as u32,
+                counters[6] as u32,
+                counters[7] as u32,
+            ];
+            let cb_hi_arr = [
+                (counters[4] >> 32) as u32,
+                (counters[5] >> 32) as u32,
+                (counters[6] >> 32) as u32,
+                (counters[7] >> 32) as u32,
+            ];
+
+            let ca_lo = vld1q_u32(ca_lo_arr.as_ptr());
+            let ca_hi = vld1q_u32(ca_hi_arr.as_ptr());
+            let cb_lo = vld1q_u32(cb_lo_arr.as_ptr());
+            let cb_hi = vld1q_u32(cb_hi_arr.as_ptr());
+            let blen = vdupq_n_u32(64);
+            let iv0 = vdupq_n_u32(BLAKE3_IV[0]);
+            let iv1 = vdupq_n_u32(BLAKE3_IV[1]);
+            let iv2 = vdupq_n_u32(BLAKE3_IV[2]);
+            let iv3 = vdupq_n_u32(BLAKE3_IV[3]);
+
+            let mut cva = [
+                iv0,
+                iv1,
+                iv2,
+                iv3,
+                vdupq_n_u32(BLAKE3_IV[4]),
+                vdupq_n_u32(BLAKE3_IV[5]),
+                vdupq_n_u32(BLAKE3_IV[6]),
+                vdupq_n_u32(BLAKE3_IV[7]),
+            ];
+            let mut cvb = cva;
+
+            for b in 0..6usize {
+                let mut ma = [vdupq_n_u32(0); 16];
+                let mut mb = [vdupq_n_u32(0); 16];
+                for chunk in 0..4 {
+                    let base = chunk * 4;
+                    let la = transpose4(
+                        vld1q_u32(blocks[b][0].as_ptr().add(base)),
+                        vld1q_u32(blocks[b][1].as_ptr().add(base)),
+                        vld1q_u32(blocks[b][2].as_ptr().add(base)),
+                        vld1q_u32(blocks[b][3].as_ptr().add(base)),
+                    );
+                    ma[base] = la[0];
+                    ma[base + 1] = la[1];
+                    ma[base + 2] = la[2];
+                    ma[base + 3] = la[3];
+
+                    let lb = transpose4(
+                        vld1q_u32(blocks[b][4].as_ptr().add(base)),
+                        vld1q_u32(blocks[b][5].as_ptr().add(base)),
+                        vld1q_u32(blocks[b][6].as_ptr().add(base)),
+                        vld1q_u32(blocks[b][7].as_ptr().add(base)),
+                    );
+                    mb[base] = lb[0];
+                    mb[base + 1] = lb[1];
+                    mb[base + 2] = lb[2];
+                    mb[base + 3] = lb[3];
+                }
+
+                let flv = vdupq_n_u32(if b == 0 {
+                    FLAG_CHUNK_START
+                } else if b == 5 {
+                    FLAG_CHUNK_END
+                } else {
+                    0
+                });
+
+                let mut va = [
+                    cva[0], cva[1], cva[2], cva[3], cva[4], cva[5], cva[6], cva[7], iv0, iv1, iv2,
+                    iv3, ca_lo, ca_hi, blen, flv,
+                ];
+                let mut vb = [
+                    cvb[0], cvb[1], cvb[2], cvb[3], cvb[4], cvb[5], cvb[6], cvb[7], iv0, iv1, iv2,
+                    iv3, cb_lo, cb_hi, blen, flv,
+                ];
+
+                run_rounds2(&mut va, &mut vb, &ma, &mb, tbl);
+
+                for i in 0..8 {
+                    cva[i] = veorq_u32(va[i], va[i + 8]);
+                    cvb[i] = veorq_u32(vb[i], vb[i + 8]);
+                }
             }
 
             let lo_a = transpose4(cva[0], cva[1], cva[2], cva[3]);

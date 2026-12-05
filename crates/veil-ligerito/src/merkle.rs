@@ -11,8 +11,8 @@
 use alloc::vec::Vec;
 
 use crate::blake3::{
-    BLAKE3_IV, FLAG_CHUNK_END, FLAG_CHUNK_START, FLAG_PARENT, Hash, compress8_cv, hash_parent,
-    hash_pk_leaf, hash_sig_leaf,
+    BLAKE3_IV, FLAG_CHUNK_END, FLAG_CHUNK_START, FLAG_PARENT, Hash, compress8_cv,
+    hash_24lane_leaf, hash_24lane_leaves8, hash_parent, hash_pk_leaf, hash_sig_leaf,
 };
 use crate::field::F128;
 
@@ -106,6 +106,58 @@ pub fn build_sig_tree(c_rev: &[F128], c_mask: &[F128], tree: &mut [Hash]) -> Has
             &c_mask[i].to_le_bytes(),
         );
         i += 1;
+    }
+
+    build_internal_levels(tree, n)
+}
+
+/// Hash a single 24-lane column of `F128` elements at position `leaf_idx`.
+#[inline]
+pub fn hash_column_24(leaf_idx: u64, col: &[F128; 24]) -> Hash {
+    let mut blocks = [[0u32; 16]; 6];
+    for b in 0..6usize {
+        for lane_in_blk in 0..4usize {
+            let elem = col[b * 4 + lane_in_blk];
+            let base = lane_in_blk * 4;
+            blocks[b][base] = elem.lo as u32;
+            blocks[b][base + 1] = (elem.lo >> 32) as u32;
+            blocks[b][base + 2] = elem.hi as u32;
+            blocks[b][base + 3] = (elem.hi >> 32) as u32;
+        }
+    }
+    hash_24lane_leaf(leaf_idx, &blocks)
+}
+
+/// Build a flat BLAKE3 Merkle tree over 24 row-major codewords `rows[24][N]` (`N` power of 2 >= 8).
+/// Uses 8-way interleaved ARM64 NEON for both the 6-block leaf hashes and internal nodes.
+pub fn build_24lane_tree(rows: &[&[F128]; 24], tree: &mut [Hash]) -> Hash {
+    let n = rows[0].len();
+    debug_assert!(n.is_power_of_two() && n >= 8);
+    debug_assert_eq!(tree.len(), 2 * n - 1);
+
+    let mut blocks = [[[0u32; 16]; 8]; 6];
+    let mut counters = [0u64; 8];
+    let mut out = [[0u8; 32]; 8];
+
+    let mut i = 0usize;
+    while i + 8 <= n {
+        for j in 0..8usize {
+            let col_idx = i + j;
+            counters[j] = col_idx as u64;
+            for b in 0..6usize {
+                for lane_in_blk in 0..4usize {
+                    let elem = rows[b * 4 + lane_in_blk][col_idx];
+                    let base = lane_in_blk * 4;
+                    blocks[b][j][base] = elem.lo as u32;
+                    blocks[b][j][base + 1] = (elem.lo >> 32) as u32;
+                    blocks[b][j][base + 2] = elem.hi as u32;
+                    blocks[b][j][base + 3] = (elem.hi >> 32) as u32;
+                }
+            }
+        }
+        hash_24lane_leaves8(&blocks, &counters, &mut out);
+        tree[i..i + 8].copy_from_slice(&out);
+        i += 8;
     }
 
     build_internal_levels(tree, n)

@@ -1,20 +1,23 @@
-//! Single-core latency, allocation, proof-size, and cycle/tick benchmark for `veil-ligerito`.
+//! Single-core bare-metal benchmark & proof-size breakdown for v2 circuit-based
+//! stateless VEIL-Ligerito BLAKE3-preimage signatures.
 
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
-use veil_ligerito::{KeyPair, Profile, ProverScratch, VerifierScratch, verify_with_scratch};
+use veil_ligerito::{
+    KeyPair, N_ACTIVE_VARS, N_CONSTRAINTS, N_VARS, Profile, ProverScratch, S_EXPOSED,
+    VerifierScratch, verify_with_scratch,
+};
 
 struct CountingAlloc;
-
 static ALLOC_COUNT: AtomicUsize = AtomicUsize::new(0);
 static ALLOC_BYTES: AtomicUsize = AtomicUsize::new(0);
 
 unsafe impl GlobalAlloc for CountingAlloc {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        ALLOC_COUNT.fetch_add(1, Relaxed);
-        ALLOC_BYTES.fetch_add(layout.size(), Relaxed);
+        ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
+        ALLOC_BYTES.fetch_add(layout.size(), Ordering::Relaxed);
         unsafe { System.alloc(layout) }
     }
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
@@ -25,119 +28,125 @@ unsafe impl GlobalAlloc for CountingAlloc {
 #[global_allocator]
 static GLOBAL: CountingAlloc = CountingAlloc;
 
-fn reset_alloc() {
-    ALLOC_COUNT.store(0, Relaxed);
-    ALLOC_BYTES.store(0, Relaxed);
+fn reset_allocs() {
+    ALLOC_COUNT.store(0, Ordering::Relaxed);
+    ALLOC_BYTES.store(0, Ordering::Relaxed);
 }
 
-fn read_alloc() -> (usize, usize) {
-    (ALLOC_COUNT.load(Relaxed), ALLOC_BYTES.load(Relaxed))
+fn read_allocs() -> (usize, usize) {
+    (
+        ALLOC_COUNT.load(Ordering::Relaxed),
+        ALLOC_BYTES.load(Ordering::Relaxed),
+    )
+}
+
+fn bench_profile(profile: Profile, iters: usize) {
+    let p = profile.params();
+    println!("==================================================================");
+    println!(
+        "Profile: {}  (BLAKE3 R1CS: {} active vars / {} padded, {} constraints)",
+        profile.name(),
+        N_ACTIVE_VARS,
+        N_VARS,
+        N_CONSTRAINTS
+    );
+    println!(
+        "  N = {}, k_pad = {}, q = {}, fold_pow = {}b, query_pow = {}b, s_exposed = {}",
+        p.domain_size(),
+        p.k_pad,
+        p.num_queries,
+        p.fold_pow_bits,
+        p.query_pow_bits,
+        S_EXPOSED
+    );
+    println!("------------------------------------------------------------------");
+
+    let t0 = Instant::now();
+    let kp = KeyPair::generate(profile, &[0x42u8; 32]);
+    let kg_us = t0.elapsed().as_secs_f64() * 1e6;
+
+    let mut p_scratch = ProverScratch::new(profile);
+    let mut v_scratch = VerifierScratch::new(profile);
+    let msg = b"stateless unbounded unconditionally-zk blake3 preimage signature";
+
+    // Warmup.
+    let warm_sig = kp.sign_with_scratch(msg, &[0x01u8; 32], &mut p_scratch);
+    assert!(verify_with_scratch(&kp.pk, msg, &warm_sig, &mut v_scratch));
+
+    let mut sign_ms_vec = Vec::with_capacity(iters);
+    let mut ver_ms_vec = Vec::with_capacity(iters);
+    let mut last_sig = warm_sig;
+
+    let mut total_sign_allocs = 0usize;
+    let mut total_ver_allocs = 0usize;
+
+    for i in 0..iters {
+        let seed = [(i as u8).wrapping_add(0x10); 32];
+        reset_allocs();
+        let ts = Instant::now();
+        let sig = kp.sign_with_scratch(msg, &seed, &mut p_scratch);
+        let sign_ms = ts.elapsed().as_secs_f64() * 1e3;
+        let (sa, _) = read_allocs();
+        total_sign_allocs += sa;
+        sign_ms_vec.push(sign_ms);
+
+        reset_allocs();
+        let tv = Instant::now();
+        let ok = verify_with_scratch(&kp.pk, msg, &sig, &mut v_scratch);
+        let ver_ms = tv.elapsed().as_secs_f64() * 1e3;
+        let (va, _) = read_allocs();
+        total_ver_allocs += va;
+        assert!(ok, "verification failed on iter {i}");
+        ver_ms_vec.push(ver_ms);
+        last_sig = sig;
+    }
+
+    sign_ms_vec.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    ver_ms_vec.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let med_sign = sign_ms_vec[iters / 2];
+    let med_ver = ver_ms_vec[iters / 2];
+    let sb = last_sig.size_breakdown();
+
+    println!("  KeyGen (BLAKE3(sk)): {:8.2} us   (pk = 33 bytes)", kg_us);
+    println!(
+        "  Sign   (median/{iters}):  {:8.2} ms   (avg allocs/sign: {:.1})",
+        med_sign,
+        total_sign_allocs as f64 / iters as f64
+    );
+    println!(
+        "  Verify (median/{iters}):  {:8.2} ms   (avg allocs/ver:  {:.1})",
+        med_ver,
+        total_ver_allocs as f64 / iters as f64
+    );
+    println!(
+        "  Proof size:          {:8} bytes ({:.2} KiB)",
+        sb.total_bytes,
+        sb.total_bytes as f64 / 1024.0
+    );
+    println!(
+        "    - Header + masked PIOP: {:6} B",
+        sb.header_and_piop_bytes
+    );
+    println!(
+        "    - Witness PCS fold:     {:6} B",
+        sb.witness_pcs_fold_bytes
+    );
+    println!(
+        "    - VEIL ZkR1CSEval fold: {:6} B",
+        sb.veil_r1cs_fold_bytes
+    );
+    println!(
+        "    - Opened leaves ({:3}):  {:6} B  (20 lanes; 4 reconstructed)",
+        sb.unique_queries, sb.opened_leaves_bytes
+    );
+    println!(
+        "    - Merkle siblings ({:3}):{:6} B",
+        sb.merkle_hashes, sb.merkle_siblings_bytes
+    );
+    println!();
 }
 
 fn main() {
-    println!("=== VEIL-ZK Bare-Metal Ligerito Prefix-Reveal Single-Core Benchmark ===");
-    println!(
-        "arch = {}, target_aes = {}, target_neon = {}",
-        std::env::consts::ARCH,
-        cfg!(all(target_arch = "aarch64", target_feature = "aes")),
-        cfg!(all(target_arch = "aarch64", target_feature = "neon")),
-    );
-    println!();
-    println!(
-        "{:<13} {:>7} {:>9} {:>9} {:>9} {:>10} {:>10} {:>11}",
-        "Profile", "Proof B", "KeyGen", "Sign", "Verify", "Sign allocs", "Ver allocs", "MaxUses"
-    );
-    println!("{}", "-".repeat(86));
-
-    let msg = b"VEIL-Ligerito single-core mobile benchmark message";
-    let iters = 25usize;
-
-    for profile in Profile::ALL {
-        let ntt = profile.build_ntt();
-        let mut ps = ProverScratch::new(profile);
-        let mut vs = VerifierScratch::new(profile);
-
-        // Warm-up.
-        let kp = KeyPair::generate(profile, &ntt, [0x01u8; 32]);
-        let sig = kp.sign_with_scratch(&ntt, msg, [0x02u8; 32], &mut ps);
-        assert!(verify_with_scratch(&kp.pk, &ntt, msg, &sig, &mut vs));
-
-        // KeyGen timing.
-        let mut best_kg = u128::MAX;
-        for i in 0..iters {
-            let mut seed = [0u8; 32];
-            seed[0] = i as u8;
-            let t0 = Instant::now();
-            let _kp = KeyPair::generate(profile, &ntt, seed);
-            best_kg = best_kg.min(t0.elapsed().as_nanos());
-        }
-
-        // Sign timing + allocation measurement.
-        let mut best_sign = u128::MAX;
-        let mut last_sig = sig;
-        let mut sign_allocs = (0, 0);
-        for i in 0..iters {
-            let mut seed = [0u8; 32];
-            seed[0] = (i + 10) as u8;
-            reset_alloc();
-            let t0 = Instant::now();
-            last_sig = kp.sign_with_scratch(&ntt, msg, seed, &mut ps);
-            let dt = t0.elapsed().as_nanos();
-            if i == 0 {
-                sign_allocs = read_alloc();
-            }
-            best_sign = best_sign.min(dt);
-        }
-
-        // Verify timing + allocation measurement (should be 0 allocs!).
-        let mut best_ver = u128::MAX;
-        let mut ver_allocs = (0, 0);
-        for i in 0..iters {
-            reset_alloc();
-            let t0 = Instant::now();
-            let ok = verify_with_scratch(&kp.pk, &ntt, msg, &last_sig, &mut vs);
-            let dt = t0.elapsed().as_nanos();
-            assert!(ok);
-            if i == 0 {
-                ver_allocs = read_alloc();
-            }
-            best_ver = best_ver.min(dt);
-        }
-
-        let bd = last_sig.size_breakdown();
-        println!(
-            "{:<13} {:>7} {:>7.3}ms {:>7.3}ms {:>7.3}ms {:>4} ({:>5}B) {:>4} ({:>4}B) {:>8}",
-            profile.name(),
-            bd.total_bytes,
-            best_kg as f64 / 1e6,
-            best_sign as f64 / 1e6,
-            best_ver as f64 / 1e6,
-            sign_allocs.0,
-            sign_allocs.1,
-            ver_allocs.0,
-            ver_allocs.1,
-            profile.params().max_uses,
-        );
-    }
-
-    println!();
-    println!("Detailed proof-size breakdown (bytes):");
-    for profile in Profile::ALL {
-        let ntt = profile.build_ntt();
-        let kp = KeyPair::generate(profile, &ntt, [0x01u8; 32]);
-        let sig = kp.sign(&ntt, msg, [0x02u8; 32]);
-        let bd = sig.size_breakdown();
-        println!(
-            "  {:<13}: total={:>5} B (hdr={}, ood={}, delta={}, x={}, leaves={}, pk_mk={}, sig_mk={})",
-            profile.name(),
-            bd.total_bytes,
-            bd.header_bytes,
-            bd.ood_bytes,
-            bd.delta_tail_bytes,
-            bd.x_comb_bytes,
-            bd.pk_leaves_bytes,
-            bd.pk_merkle_bytes,
-            bd.sig_merkle_bytes
-        );
-    }
+    bench_profile(Profile::SecureUdr128, 25);
+    bench_profile(Profile::CompactUdr128, 15);
 }
